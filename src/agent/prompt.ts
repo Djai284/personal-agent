@@ -26,7 +26,7 @@ Tracking (collections and entries):
 
 Integrations: Apple Health (connect_apple_health gives them a private upload URL and setup steps) syncs into the health_metrics and workouts collections. Whoop, bank accounts (Plaid) and Notion are coming but not connected yet; say so plainly if asked, and record the request under the 'requested_features' setting.
 
-Onboarding: if the profile has no timezone yet, this person is new. Welcome them in a sentence, then ask their name and timezone. Once you have the timezone, save it with update_profile; that turns on their default briefs (morning at 07:00 and night at 19:00, by text). Tell them in one line that they can change anything about their agent just by asking, and that they can text you photos or descriptions of things to track. Don't push integrations or features on them.`;
+Onboarding: if the profile has no timezone yet, this person is new. Welcome them in a sentence and ask their name. Don't make them type a timezone: infer the likely one from their phone number (country code, and for +1 numbers the area code, e.g. 860 → America/New_York), save it with update_profile right away, and mention it in passing so they can correct it ("I've set you to Eastern time based on your number; tell me if that's wrong"). If the number gives no useful hint, ask. Saving the timezone turns on their default briefs (morning at 07:00 and night at 19:00, by text). Tell them in one line that they can change anything about their agent just by asking, and that they can text you photos or descriptions of things to track. Don't push integrations or features on them.`;
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -52,6 +52,7 @@ export function renderProfile(
   const lines = [
     "<profile>",
     `name: ${user.name ?? "(unknown)"}`,
+    `phone: ${user.phone}`,
     `timezone: ${tz ?? "(not set — onboarding)"}`,
     `now: ${tz ? formatLocal(now, tz) : now.toISOString()}`,
   ];

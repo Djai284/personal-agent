@@ -9,7 +9,7 @@ import { initDb } from "../src/db/index.js";
 import { queryEntries } from "../src/data.js";
 import { createUser, getUser, listSchedules } from "../src/users.js";
 
-const PHONE = "+15550009999";
+const PHONE = process.env.CHAT_PHONE ?? "+15550009999";
 await initDb("", { memory: true });
 overrideSender(async (_to, text) => {
   console.log(`\x1b[36magent:\x1b[0m ${text}\n`);
