@@ -147,7 +147,8 @@ export async function handleInbound(user: User, msg: Inbound): Promise<void> {
     // Ending on a tool round would leave the transcript unanswerable next turn.
     if (history[history.length - 1]?.role === "user") history.push({ role: "assistant", content: reply || "…" });
 
-    await updateUser(user.id, {
+    // If they just deleted their account, there's nothing left to save.
+    if (await getUser(user.id)) await updateUser(user.id, {
       history,
       ...(msg.channel ? { lastChannel: msg.channel } : {}),
       ...(msg.conversationId ? { conversationId: msg.conversationId } : {}),

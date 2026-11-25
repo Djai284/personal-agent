@@ -45,6 +45,15 @@ export async function updateUser(
   await db().update(users).set(patch).where(eq(users.id, userId));
 }
 
+/**
+ * Delete a user and everything they own (every user table cascades from
+ * users). Returns false if they were already gone.
+ */
+export async function deleteUserData(userId: string): Promise<boolean> {
+  const r = await db().delete(users).where(eq(users.id, userId)).returning({ id: users.id });
+  return r.length > 0;
+}
+
 export async function getUser(userId: string): Promise<User | undefined> {
   const [u] = await db().select().from(users).where(eq(users.id, userId)).limit(1);
   return u;

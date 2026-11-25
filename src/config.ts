@@ -25,6 +25,10 @@ const EnvSchema = z.object({
   PUBLIC_BASE_URL: z.string().default(""),
   RAILWAY_PUBLIC_DOMAIN: z.string().default(""),
 
+  // Shown on /privacy.
+  PRIVACY_CONTACT_EMAIL: z.string().default(""),
+  AGENT_PHONE_DISPLAY: z.string().default(""),
+
   // Empty = embedded PGlite under ./.data (local dev only).
   DATABASE_URL: z.string().default(""),
 

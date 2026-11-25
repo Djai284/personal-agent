@@ -1,9 +1,9 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { runTool } from "../src/agent/tools.js";
-import { queryEntries } from "../src/data.js";
+import { listCollections, listConnections, queryEntries } from "../src/data.js";
 import { initDb } from "../src/db/index.js";
 import { connectAppleHealth, ingestAppleHealth, parseHaeDate } from "../src/integrations/apple-health.js";
-import { createUser, getUser } from "../src/users.js";
+import { createUser, getUser, listSchedules } from "../src/users.js";
 
 beforeAll(async () => {
   await initDb("", { memory: true });
@@ -79,6 +79,29 @@ describe("collections & entries", () => {
     const u = await onboarded("+15551000006");
     expect((await runTool("log_entry", { collection: "x", data: {} }, { user: u }, true)).ok).toBe(false);
     expect((await runTool("find_entries", {}, { user: u }, true)).ok).toBe(true);
+  });
+});
+
+describe("delete all my data", () => {
+  it("requires confirmation, then removes the user and everything they own", async () => {
+    const u = await onboarded("+15551000008");
+    await runTool("log_entry", { collection: "meals", data: { calories: 1 } }, { user: u, photos: [] });
+    await runTool("add_instruction", { text: "be brief" }, { user: u });
+    await connectAppleHealth(u.id);
+    const other = await onboarded("+15551000009");
+    await runTool("log_entry", { collection: "meals", data: { calories: 2 } }, { user: other });
+
+    expect((await runTool("delete_all_my_data", { confirmed: false }, { user: u })).ok).toBe(false);
+    expect(await getUser(u.id)).toBeTruthy();
+
+    expect((await runTool("delete_all_my_data", { confirmed: true }, { user: u })).ok).toBe(true);
+    expect(await getUser(u.id)).toBeUndefined();
+    expect(await queryEntries(u.id, {})).toEqual([]);
+    expect(await listCollections(u.id)).toEqual([]);
+    expect(await listSchedules(u.id)).toEqual([]);
+    expect(await listConnections(u.id)).toEqual([]);
+    // Other users are untouched.
+    expect(await queryEntries(other.id, {})).toHaveLength(1);
   });
 });
 

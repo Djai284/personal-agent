@@ -4,8 +4,15 @@ import { dbReady } from "../db/index.js";
 import { ingestAppleHealth } from "../integrations/apple-health.js";
 import { log } from "../log.js";
 import { loadMedia } from "../media.js";
+import { getConfig } from "../config.js";
+import { privacyHtml } from "../legal/privacy.js";
 
 export const publicRoutes = new Hono();
+
+publicRoutes.get("/privacy", (c) => {
+  const cfg = getConfig();
+  return c.html(privacyHtml({ contactEmail: cfg.PRIVACY_CONTACT_EMAIL, agentNumber: cfg.AGENT_PHONE_DISPLAY }));
+});
 
 /** Stored photos, by unguessable token (Claude fetches these when replaying history). */
 publicRoutes.get("/media/:token", async (c) => {

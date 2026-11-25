@@ -18,6 +18,7 @@ import {
   createSchedule,
   deleteSchedule,
   deleteSetting,
+  deleteUserData,
   getUser,
   removeInstruction,
   rescheduleAll,
@@ -484,6 +485,26 @@ const TOOLS = [
     schema: z.object({}),
     async run(_input, ctx) {
       return { ok: true, ...(await connectAppleHealth(ctx.user.id)) };
+    },
+  }),
+
+  // ---------------- account ----------------
+
+  tool({
+    def: {
+      name: "delete_all_my_data",
+      description:
+        "Permanently delete this user's account and ALL their data: profile, settings, instructions, schedules, collections, entries, photos, chat history and integration connections. Only call after the user has explicitly confirmed, in a separate message, that they want everything deleted. It can't be undone. If they text again later they start fresh.",
+      input_schema: {
+        type: "object",
+        properties: { confirmed: { type: "boolean", description: "true only after explicit confirmation" } },
+        required: ["confirmed"],
+      },
+    },
+    schema: z.object({ confirmed: z.literal(true) }),
+    async run(_input, ctx) {
+      const ok = await deleteUserData(ctx.user.id);
+      return ok ? { ok: true, deleted: true } : { ok: false, error: "already deleted" };
     },
   }),
 ];
