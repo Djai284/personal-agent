@@ -1,0 +1,38 @@
+{
+  "name": "agentphone-personal-agent",
+  "version": "0.1.0",
+  "description": "A personal agent on an AgentPhone number that each user shapes by texting it",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "node --env-file-if-exists=.env --import tsx --watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "db:generate": "drizzle-kit generate",
+    "chat": "node --env-file-if-exists=.env --import tsx scripts/chat.ts"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.7.0",
+    "@electric-sql/pglite": "^0.5.16",
+    "@hono/node-server": "^2.1.6",
+    "drizzle-orm": "^0.45.4",
+    "heic-convert": "^2.1.0",
+    "hono": "^4.13.17",
+    "postgres": "^4.1.0",
+    "sharp": "^0.35.5",
+    "tsx": "^4.23.15",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/heic-convert": "^2.1.1",
+    "@types/node": "^26.6.6",
+    "drizzle-kit": "^0.31.11",
+    "railway": "^3.17.0",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.0"
+  },
+  "engines": {
+    "node": "26.x"
+  }
+}

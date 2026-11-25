@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgentPhone Personal Agent — Architecture</title>
+<style>
+  .viz-root {
+    color-scheme: light;
+    --surface-0: #f4f3f0;
+    --surface-1: #fcfcfb;
+    --border: #d9d8d3;
+    --grid: #e7e6e2;
+    --text-primary: #0b0b0b;
+    --text-secondary: #52514e;
+    --text-muted: #7a7974;
+    --series-1: #2a78d6;  /* built / request path */
+    --series-2: #eb6834;  /* scheduled path */
+    --series-3: #1baf7a;  /* data */
+    --series-7: #6250d6;  /* Claude */
+    --tint-1: #e8f1fc;
+    --tint-2: #fdeee7;
+    --tint-3: #e5f6ef;
+    --tint-7: #eeecfb;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:where(:not([data-theme="light"])) .viz-root {
+      color-scheme: dark;
+      --surface-0: #121211;
+      --surface-1: #1a1a19;
+      --border: #3a3a37;
+      --grid: #2a2a28;
+      --text-primary: #f0efec;
+      --text-secondary: #c3c2b7;
+      --text-muted: #8f8e86;
+      --series-1: #3987e5;
+      --series-2: #d95926;
+      --series-3: #199e70;
+      --series-7: #9085e9;
+      --tint-1: #1b2a3d;
+      --tint-2: #35221a;
+      --tint-3: #16302a;
+      --tint-7: #26233d;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--surface-0); }
+  .viz-root {
+    font: 15px/1.55 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+    color: var(--text-primary);
+    background: var(--surface-0);
+    max-width: 1080px; margin: 0 auto; padding: 40px 28px 80px;
+  }
+  h1 { font-size: 28px; margin: 0 0 6px; letter-spacing: -0.01em; }
+  h2 { font-size: 20px; margin: 48px 0 6px; }
+  h3 { font-size: 15px; margin: 0 0 6px; }
+  p.lede { color: var(--text-secondary); margin: 0 0 20px; max-width: 760px; }
+  p, li { color: var(--text-secondary); }
+  code { font: 13px ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--surface-1); border: 1px solid var(--border); border-radius: 4px; padding: 0 4px; color: var(--text-primary); }
+  .card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 20px; margin-top: 14px; }
+  .note { border-left: 3px solid var(--series-2); padding: 10px 14px; background: var(--surface-1); border-radius: 0 8px 8px 0; margin: 16px 0; color: var(--text-secondary); }
+  svg { width: 100%; height: auto; display: block; }
+  svg text { fill: var(--text-primary); font-family: inherit; }
+  svg .sub { fill: var(--text-secondary); font-size: 11.5px; }
+  svg .lbl { fill: var(--text-secondary); font-size: 11px; }
+  svg .box { fill: var(--surface-1); stroke: var(--border); stroke-width: 1.5; }
+  svg .box-req { fill: var(--tint-1); stroke: var(--series-1); stroke-width: 1.5; }
+  svg .box-sch { fill: var(--tint-2); stroke: var(--series-2); stroke-width: 1.5; }
+  svg .box-dat { fill: var(--tint-3); stroke: var(--series-3); stroke-width: 1.5; }
+  svg .box-llm { fill: var(--tint-7); stroke: var(--series-7); stroke-width: 1.5; }
+  svg .frame { fill: none; stroke: var(--text-muted); stroke-width: 1.2; stroke-dasharray: 5 4; }
+  svg .a-req { stroke: var(--series-1); stroke-width: 2; fill: none; }
+  svg .a-sch { stroke: var(--series-2); stroke-width: 2; fill: none; }
+  svg .a-dat { stroke: var(--series-3); stroke-width: 2; fill: none; }
+  svg .a-llm { stroke: var(--series-7); stroke-width: 2; fill: none; }
+  svg .a-mut { stroke: var(--text-muted); stroke-width: 1.5; fill: none; stroke-dasharray: 4 4; }
+  svg .life { stroke: var(--grid); stroke-width: 2; }
+  svg g.hov { cursor: default; }
+  svg g.hov:hover rect { filter: brightness(0.97); stroke-width: 2.5; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin: 4px 0 10px; }
+  .legend span::before { content: ""; display: inline-block; width: 18px; height: 3px; border-radius: 2px; margin-right: 6px; vertical-align: middle; background: var(--c); }
+  .layers { display: grid; gap: 12px; margin-top: 14px; }
+  .layer { display: grid; grid-template-columns: 170px 1fr 1fr; gap: 16px; align-items: start; background: var(--surface-1); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
+  .layer .tag { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .badge { display: inline-block; font-size: 11.5px; font-weight: 600; padding: 2px 8px; border-radius: 999px; margin-top: 8px; }
+  .badge.built { background: var(--tint-3); color: var(--text-primary); border: 1px solid var(--series-3); }
+  .badge.planned { background: transparent; color: var(--text-secondary); border: 1px dashed var(--text-muted); }
+  .layer ul { margin: 0; padding-left: 18px; }
+  .layer li { margin: 2px 0; }
+  table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--grid); vertical-align: top; }
+  th { color: var(--text-secondary); font-weight: 600; font-size: 12.5px; }
+  td { color: var(--text-primary); }
+  .roadmap { display: grid; grid-template-columns: repeat(8, 1fr); gap: 4px; margin-top: 12px; }
+  .ph { border-radius: 6px; padding: 10px 8px 30px; font-size: 12px; min-height: 120px; position: relative; }
+  .ph b { display: block; font-size: 13px; margin-bottom: 4px; color: var(--text-primary); }
+  .ph.done { background: var(--tint-3); border: 2px solid var(--series-3); }
+  .ph.todo { background: var(--surface-1); border: 2px dashed var(--border); color: var(--text-secondary); }
+  .ph .st { position: absolute; bottom: 8px; left: 8px; font-size: 11px; font-weight: 600; color: var(--text-secondary); }
+  @media (max-width: 760px) { .layer { grid-template-columns: 1fr; } .roadmap { grid-template-columns: repeat(4, 1fr); } }
+</style>
+</head>
+<body>
+<div class="viz-root">
+
+<h1>AgentPhone Personal Agent</h1>
+<p class="lede">How the system works today (deployed on Railway), and how it's designed to grow. The focus is on how the agent <em>changes itself</em>: what changes by text with no deploy, and what will need new code.</p>
+
+<!-- ============ 1. SYSTEM ============ -->
+<h2>1 · System at a glance</h2>
+<p>One Hono server on Railway. AgentPhone delivers your texts to it as signed webhooks. The server runs a Claude tool-use loop and stores everything in Postgres, with every row scoped to a user. A 1-minute scheduler sends briefs and reminders through the same per-user queue.</p>
+<div class="legend">
+  <span style="--c:var(--series-1)">Inbound text path</span>
+  <span style="--c:var(--series-2)">Scheduled path</span>
+  <span style="--c:var(--series-7)">LLM calls</span>
+  <span style="--c:var(--series-3)">Data reads / writes</span>
+</div>
+<div class="card">
+<svg viewBox="0 0 1000 430" role="img" aria-labelledby="sysT">
+  <title id="sysT">System architecture diagram</title>
+  <defs>
+    <marker id="mReq" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-1)"/></marker>
+    <marker id="mSch" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-2)"/></marker>
+    <marker id="mDat" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-3)"/></marker>
+    <marker id="mLlm" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-7)"/></marker>
+  </defs>
+
+  <!-- You -->
+  <g class="hov"><title>You text or call the number from your phone</title>
+    <rect class="box" x="10" y="170" width="140" height="78" rx="10"/>
+    <text x="80" y="200" text-anchor="middle" font-weight="600">You</text>
+    <text x="80" y="220" text-anchor="middle" class="sub">iMessage · SMS</text>
+    <text x="80" y="236" text-anchor="middle" class="sub">phone call</text>
+  </g>
+  <!-- AgentPhone -->
+  <g class="hov"><title>The AgentPhone agent "Personal Agent" owns the number; its per-agent webhook points at the server</title>
+    <rect class="box-req" x="190" y="160" width="170" height="98" rx="10"/>
+    <text x="275" y="188" text-anchor="middle" font-weight="600">AgentPhone</text>
+    <text x="275" y="207" text-anchor="middle" class="sub">+1 985-251-2638</text>
+    <text x="275" y="223" text-anchor="middle" class="sub">agent "Personal Agent"</text>
+    <text x="275" y="239" text-anchor="middle" class="sub">voice: hosted mode</text>
+  </g>
+  <path class="a-req" d="M150,200 L188,200" marker-end="url(#mReq)"/>
+  <path class="a-req" d="M188,222 L152,222" marker-end="url(#mReq)"/>
+
+  <!-- Railway frame -->
+  <rect class="frame" x="400" y="14" width="430" height="404" rx="14"/>
+  <text x="416" y="36" class="lbl" font-weight="600">Railway · service "app" (Node 26, Hono, tsx)</text>
+
+  <g class="hov"><title>Verifies the HMAC signature, dedupes on messageId, decides who may talk, answers 200 right away</title>
+    <rect class="box-req" x="420" y="50" width="390" height="58" rx="8"/>
+    <text x="615" y="74" text-anchor="middle" font-weight="600">POST /webhooks/agentphone</text>
+    <text x="615" y="93" text-anchor="middle" class="sub">verify HMAC → dedupe msg id → resolve user / access → 200</text>
+  </g>
+  <g class="hov"><title>One promise chain per phone number: a user's messages and briefs never interleave</title>
+    <rect class="box-req" x="420" y="128" width="185" height="56" rx="8"/>
+    <text x="512" y="152" text-anchor="middle" font-weight="600">Per-user queue</text>
+    <text x="512" y="170" text-anchor="middle" class="sub">src/queue.ts</text>
+  </g>
+  <g class="hov"><title>Ticks every minute; claims due schedules with FOR UPDATE SKIP LOCKED</title>
+    <rect class="box-sch" x="625" y="128" width="185" height="56" rx="8"/>
+    <text x="717" y="152" text-anchor="middle" font-weight="600">Scheduler</text>
+    <text x="717" y="170" text-anchor="middle" class="sub">1-min tick · SKIP LOCKED</text>
+  </g>
+  <g class="hov"><title>Renders the user's profile into the turn, calls Claude, runs tools, loops up to 8 rounds</title>
+    <rect class="box-llm" x="420" y="204" width="390" height="70" rx="8"/>
+    <text x="615" y="229" text-anchor="middle" font-weight="600">Agent core — src/agent/</text>
+    <text x="615" y="248" text-anchor="middle" class="sub">handleInbound() · composeScheduled()</text>
+    <text x="615" y="264" text-anchor="middle" class="sub">SYSTEM_PROMPT + &lt;profile&gt; + 8 tools (zod-validated)</text>
+  </g>
+  <g class="hov"><title>Every function takes userId and filters on it: tenant isolation by construction</title>
+    <rect class="box-dat" x="420" y="296" width="390" height="56" rx="8"/>
+    <text x="615" y="320" text-anchor="middle" font-weight="600">users.ts — user-scoped data access</text>
+    <text x="615" y="338" text-anchor="middle" class="sub">every query: WHERE user_id = ctx.user.id</text>
+  </g>
+  <text x="615" y="390" text-anchor="middle" class="lbl">migrations run on boot under an advisory lock · /health gates deploys</text>
+
+  <!-- External right -->
+  <g class="hov"><title>Messages API, claude-opus-5-5, server-side refusal fallback</title>
+    <rect class="box-llm" x="860" y="196" width="130" height="86" rx="10"/>
+    <text x="925" y="226" text-anchor="middle" font-weight="600">Anthropic</text>
+    <text x="925" y="245" text-anchor="middle" class="sub">claude-opus-5-5</text>
+    <text x="925" y="261" text-anchor="middle" class="sub">Messages API</text>
+  </g>
+  <g class="hov"><title>Railway Postgres: users, user_settings, user_instructions, schedules, processed_events</title>
+    <rect class="box-dat" x="860" y="300" width="130" height="70" rx="10"/>
+    <text x="925" y="330" text-anchor="middle" font-weight="600">Postgres</text>
+    <text x="925" y="349" text-anchor="middle" class="sub">5 tables</text>
+  </g>
+
+  <!-- arrows -->
+  <path class="a-req" d="M360,180 C380,80 395,79 418,79" marker-end="url(#mReq)"/>
+  <text x="388" y="62" class="lbl" text-anchor="end">agent.message (signed)</text>
+  <path class="a-req" d="M512,108 L512,126" marker-end="url(#mReq)"/>
+  <path class="a-sch" d="M625,156 L607,156" marker-end="url(#mSch)"/>
+  <path class="a-req" d="M512,184 L512,202" marker-end="url(#mReq)"/>
+  <path class="a-dat" d="M615,274 L615,294" marker-end="url(#mDat)"/>
+  <path class="a-llm" d="M810,239 L858,239" marker-end="url(#mLlm)"/>
+  <path class="a-dat" d="M810,324 L858,330" marker-end="url(#mDat)"/>
+  <path class="a-dat" d="M860,312 L845,312 L845,160 L812,160" marker-end="url(#mDat)"/>
+  <text x="852" y="176" class="lbl">due rows</text>
+  <!-- reply back out -->
+  <path class="a-req" d="M420,262 C390,300 300,300 280,260" marker-end="url(#mReq)"/>
+  <text x="392" y="318" class="lbl" text-anchor="end">POST /v1/messages · /v1/calls</text>
+</svg>
+</div>
+
+<!-- ============ 2. HOW IT ADAPTS ============ -->
+<h2>2 · How the agent adapts to each user</h2>
+<p>The key design choice: <b>behavior is data, not code.</b> The agent has a fixed set of tools. Each one edits <em>your</em> rows. Before every turn, those rows are rendered back into the prompt as a <code>&lt;profile&gt;</code> block. So when you ask it to change, the change applies on your next message and your next scheduled run, with no deploy.</p>
+<div class="card">
+<svg viewBox="0 0 1000 300" role="img" aria-labelledby="loopT">
+  <title id="loopT">The adaptation loop</title>
+  <defs>
+    <marker id="mA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-1)"/></marker>
+    <marker id="mB" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-3)"/></marker>
+    <marker id="mC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-2)"/></marker>
+  </defs>
+  <g class="hov"><title>Natural language, any phrasing</title>
+    <rect class="box-req" x="10" y="40" width="200" height="110" rx="10"/>
+    <text x="110" y="66" text-anchor="middle" font-weight="600">① You text</text>
+    <text x="110" y="92" text-anchor="middle" class="sub">"Call me for my morning</text>
+    <text x="110" y="108" text-anchor="middle" class="sub">brief, and keep it to</text>
+    <text x="110" y="124" text-anchor="middle" class="sub">3 bullets"</text>
+  </g>
+  <g class="hov"><title>renderProfile() in src/agent/prompt.ts</title>
+    <rect class="box-dat" x="260" y="40" width="220" height="110" rx="10"/>
+    <text x="370" y="66" text-anchor="middle" font-weight="600">② Profile is rendered</text>
+    <text x="370" y="90" text-anchor="middle" class="sub">name · timezone · local now</text>
+    <text x="370" y="106" text-anchor="middle" class="sub">settings · instructions</text>
+    <text x="370" y="122" text-anchor="middle" class="sub">schedules (ids, times, channel)</text>
+  </g>
+  <g class="hov"><title>Claude reads the request and the current state, then decides which tools to call</title>
+    <rect class="box-llm" x="530" y="40" width="220" height="110" rx="10"/>
+    <text x="640" y="66" text-anchor="middle" font-weight="600">③ Claude picks tools</text>
+    <text x="640" y="90" text-anchor="middle" class="sub">update_schedule {id:1,</text>
+    <text x="640" y="106" text-anchor="middle" class="sub">channel:"call"}</text>
+    <text x="640" y="122" text-anchor="middle" class="sub">add_instruction {scope:"schedule:1"}</text>
+  </g>
+  <g class="hov"><title>runTool(): zod validation, then writes scoped to ctx.user.id; errors go back to Claude, not to you</title>
+    <rect class="box-dat" x="800" y="40" width="190" height="110" rx="10"/>
+    <text x="895" y="66" text-anchor="middle" font-weight="600">④ Tool writes</text>
+    <text x="895" y="90" text-anchor="middle" class="sub">validate (zod)</text>
+    <text x="895" y="106" text-anchor="middle" class="sub">UPDATE … WHERE</text>
+    <text x="895" y="122" text-anchor="middle" class="sub">user_id = you</text>
+  </g>
+  <path class="a-req" d="M210,95 L258,95" marker-end="url(#mA)"/>
+  <path class="a-req" d="M480,95 L528,95" marker-end="url(#mA)"/>
+  <path class="a-req" d="M750,95 L798,95" marker-end="url(#mA)"/>
+  <!-- return loop -->
+  <path class="a-dat" d="M895,150 L895,220 L370,220 L370,152" marker-end="url(#mB)"/>
+  <text x="632" y="212" text-anchor="middle" class="lbl">next turn: the profile already reflects the change</text>
+  <path class="a-sch" d="M895,220 L895,262 L560,262" marker-end="url(#mC)"/>
+  <g class="hov"><title>composeScheduled() reads the same profile + schedule.instructions</title>
+    <rect class="box-sch" x="330" y="240" width="228" height="44" rx="8"/>
+    <text x="444" y="267" text-anchor="middle" font-weight="600">Scheduler at 07:00 → calls you</text>
+  </g>
+</svg>
+</div>
+
+<div class="note"><b>Why this matters:</b> no two users' agents need to behave alike, and none of it needs a deploy. A user who asks for a riddle on their wake-up call gets an instruction scoped to that schedule. Nobody else gets it, and nothing in the code mentions riddles.</div>
+
+<h3 style="margin-top:22px">The tool registry (today: 15 tools in <code>src/agent/tools.ts</code>)</h3>
+<div class="card">
+<table>
+  <thead><tr><th>Tool</th><th>What the user says</th><th>Writes</th><th>Guardrails</th></tr></thead>
+  <tbody>
+    <tr><td><code>update_profile</code></td><td>"I'm Jai, on Eastern"</td><td>users.name, timezone</td><td>IANA zone check. The first timezone creates the default 07:00/19:00 text briefs. Later changes recompute every schedule.</td></tr>
+    <tr><td><code>set_setting</code></td><td>"My protein target is 160g"</td><td>user_settings</td><td>snake_case key; any JSON value</td></tr>
+    <tr><td><code>delete_setting</code></td><td>"Forget my calorie target"</td><td>user_settings</td><td>scoped delete</td></tr>
+    <tr><td><code>add_instruction</code></td><td>"Keep briefs to 3 bullets"</td><td>user_instructions</td><td>scope ∈ global · schedule:&lt;id&gt; · module:&lt;x&gt; · integration:&lt;x&gt;</td></tr>
+    <tr><td><code>remove_instruction</code></td><td>"Stop doing that"</td><td>user_instructions</td><td>scoped delete</td></tr>
+    <tr><td><code>create_schedule</code></td><td>"Remind me to drink water every 2h"</td><td>schedules</td><td>needs timezone; HH:MM; days 0–6; text|call</td></tr>
+    <tr><td><code>update_schedule</code></td><td>"Move my brief to 6:30", "call me instead"</td><td>schedules</td><td>recomputes next_run_at; scoped by user + id</td></tr>
+    <tr><td><code>delete_schedule</code></td><td>"Cancel the water reminders"</td><td>schedules</td><td>scoped delete</td></tr>
+    <tr><td><code>define_collection</code></td><td>"Start tracking my supplements"</td><td>collections</td><td>snake_case name; fields are loose hints; settings hold targets (merge, null removes)</td></tr>
+    <tr><td><code>log_entry</code></td><td>📷 + "lunch", "bench 185x5x3", "I own a Sony A7"</td><td>entries (+ collection if new)</td><td>free-form JSON; local time; can attach this turn's photos</td></tr>
+    <tr><td><code>update_entry</code> · <code>delete_entry</code></td><td>"Actually it was 2 cups of rice"</td><td>entries</td><td>data shallow-merged; scoped by user + id</td></tr>
+    <tr><td><code>find_entries</code></td><td>"Do I own an HDMI cable?"</td><td>(read)</td><td>collection, local time range, text search over note + JSON</td></tr>
+    <tr><td><code>summarize_entries</code></td><td>"How much protein today?"</td><td>(read)</td><td>totals numeric JSON fields per local day/week/month; non-numbers ignored</td></tr>
+    <tr><td><code>connect_apple_health</code></td><td>"Hook up my Apple Health"</td><td>connections</td><td>issues a private upload URL (rotates on re-issue)</td></tr>
+  </tbody>
+</table>
+</div>
+
+<!-- ============ 3. THREE LAYERS ============ -->
+<h2>3 · Three layers of "self-updating"</h2>
+<p>"Updating itself" happens at three levels. Each level is slower and riskier than the one before it, so most requests should be handled at the first level that can do them. <b>Layer 1 and the collections half of Layer 2 are built; Layer 3 is deferred.</b></p>
+<div class="layers">
+  <div class="layer">
+    <div><div class="tag" style="color:var(--series-3)">Layer 1</div><h3>Per-user data</h3><span class="badge built">Built · Phase 1</span></div>
+    <div><b>Changes:</b><ul><li>settings, targets, routines</li><li>standing instructions</li><li>schedules: time, days, text/call, wording</li></ul></div>
+    <div><b>How:</b> the existing 8 tools write rows, and the profile feeds them back in. Takes effect instantly, with no deploy and no approval. A change only ever affects that one user.</div>
+  </div>
+  <div class="layer">
+    <div><div class="tag" style="color:var(--series-1)">Layer 2</div><h3>Collections &amp; integrations</h3><span class="badge built">Collections built</span> <span class="badge planned">Whoop · Plaid · Notion next</span></div>
+    <div><b>Changes:</b><ul><li>anything tracked is a <em>collection</em> (meals, lifts, inventory, supplements…) the agent creates on the fly</li><li>entries are free-form JSON, so new kinds of data need no schema change</li><li>integrations write into the same entries (Apple Health → <code>health_metrics</code>, <code>workouts</code>)</li></ul></div>
+    <div><b>How:</b> 6 generic tools (<code>define_collection</code>, <code>log_entry</code>, <code>find_entries</code>, <code>summarize_entries</code>…) work on every collection. "Track my supplements" is just a new row, with no code and no deploy. Briefs get the read-only tools, so they can report anything you track.</div>
+  </div>
+  <div class="layer">
+    <div><div class="tag" style="color:var(--series-2)">Layer 3</div><h3>Codebase self-improvement</h3><span class="badge planned">Planned · Phase 7</span></div>
+    <div><b>Changes:</b><ul><li>new built-in modules and integrations</li><li>bug fixes, prompt and tool improvements</li></ul></div>
+    <div><b>How:</b> an agent writes code on a branch and opens a PR. CI runs typecheck, tests, a migration on a throwaway DB, an eval replay and the tenant-isolation test. The agent then texts the admin a summary, "ship it" merges, Railway deploys, and "roll back" reverts.</div>
+  </div>
+</div>
+
+<div class="card">
+<svg viewBox="0 0 1000 170" role="img" aria-labelledby="routeT">
+  <title id="routeT">Routing a request to the lowest layer that can handle it</title>
+  <defs><marker id="mR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--text-muted)"/></marker></defs>
+  <rect class="box-req" x="10" y="55" width="170" height="60" rx="10"/>
+  <text x="95" y="82" text-anchor="middle" font-weight="600">User request</text>
+  <text x="95" y="100" text-anchor="middle" class="sub">"track / change / add X"</text>
+  <path class="a-mut" d="M180,85 L228,85" marker-end="url(#mR)"/>
+  <rect class="box-dat" x="230" y="20" width="220" height="130" rx="10"/>
+  <text x="340" y="46" text-anchor="middle" font-weight="600">Expressible as data?</text>
+  <text x="340" y="70" text-anchor="middle" class="sub">setting · instruction · schedule</text>
+  <text x="340" y="88" text-anchor="middle" class="sub">→ Layer 1 tool call</text>
+  <text x="340" y="114" text-anchor="middle" class="sub">instant · one user</text>
+  <path class="a-mut" d="M450,85 L498,85" marker-end="url(#mR)"/>
+  <text x="474" y="76" text-anchor="middle" class="lbl">no</text>
+  <rect class="box-req" x="500" y="20" width="220" height="130" rx="10" style="stroke-dasharray:5 4"/>
+  <text x="610" y="46" text-anchor="middle" font-weight="600">Fits a tracker / module?</text>
+  <text x="610" y="70" text-anchor="middle" class="sub">custom tracker definition,</text>
+  <text x="610" y="88" text-anchor="middle" class="sub">or enable a module</text>
+  <text x="610" y="114" text-anchor="middle" class="sub">instant · one user</text>
+  <path class="a-mut" d="M720,85 L768,85" marker-end="url(#mR)"/>
+  <text x="744" y="76" text-anchor="middle" class="lbl">no</text>
+  <rect class="box-sch" x="770" y="20" width="220" height="130" rx="10" style="stroke-dasharray:5 4"/>
+  <text x="880" y="46" text-anchor="middle" font-weight="600">Needs new code</text>
+  <text x="880" y="70" text-anchor="middle" class="sub">PR → CI → admin approves</text>
+  <text x="880" y="88" text-anchor="middle" class="sub">by text → deploy</text>
+  <text x="880" y="114" text-anchor="middle" class="sub">minutes–hours · all users</text>
+</svg>
+<p style="margin:6px 0 0;font-size:13px">Solid border = built; dashed = planned. Today a request that needs Layer 2 or 3 gets an honest "not yet," and the agent saves it under the <code>requested_features</code> setting.</p>
+</div>
+
+<!-- ============ 4. DATA MODEL ============ -->
+<h2>4 · Data model</h2>
+<p><b>Core tables</b> (below), plus the loose data layer added since: <code>collections</code> (name, description, fields hints, settings JSON), <code>entries</code> (free-form <code>data</code> JSON, note, occurred_at, photo URLs, source, external_id for integration dedupe), <code>media</code> (stored photos, served at unguessable URLs) and <code>connections</code> (per-user integration secrets). Every table a user owns hangs off <code>users</code> with <code>ON DELETE CASCADE</code>, so "delete all my data" is a single row delete. Schedules store <em>local</em> wall-clock times and compute <code>next_run_at</code> in UTC, so daylight saving and timezone moves just work.</p>
+<div class="card">
+<svg viewBox="0 0 1000 400" role="img" aria-labelledby="erT">
+  <title id="erT">Entity relationship diagram</title>
+  <style>
+    .er-h { font-weight: 600; font-size: 13.5px; }
+    .er-f { font: 12px ui-monospace, Menlo, monospace; fill: var(--text-secondary); }
+    .er-k { font: 600 12px ui-monospace, Menlo, monospace; fill: var(--text-primary); }
+  </style>
+  <!-- users -->
+  <rect class="box-dat" x="370" y="20" width="260" height="226" rx="10"/>
+  <text x="386" y="44" class="er-h">users</text>
+  <line x1="370" y1="54" x2="630" y2="54" style="stroke:var(--series-3)"/>
+  <text x="386" y="74" class="er-k">id uuid PK</text>
+  <text x="386" y="94" class="er-f">phone text UNIQUE</text>
+  <text x="386" y="114" class="er-f">name text</text>
+  <text x="386" y="134" class="er-f">timezone text (IANA)</text>
+  <text x="386" y="154" class="er-f">is_admin bool</text>
+  <text x="386" y="174" class="er-f">history jsonb (Claude transcript)</text>
+  <text x="386" y="194" class="er-f">last_channel, conversation_id</text>
+  <text x="386" y="214" class="er-f">created_at, onboarded_at</text>
+
+  <!-- settings -->
+  <rect class="box" x="20" y="40" width="260" height="130" rx="10"/>
+  <text x="36" y="64" class="er-h">user_settings</text>
+  <line x1="20" y1="74" x2="280" y2="74" style="stroke:var(--border)"/>
+  <text x="36" y="94" class="er-k">(user_id, key) PK</text>
+  <text x="36" y="114" class="er-f">value jsonb</text>
+  <text x="36" y="134" class="er-f">updated_at</text>
+  <text x="36" y="156" class="sub">targets · routines · prefs</text>
+
+  <!-- instructions -->
+  <rect class="box" x="20" y="230" width="260" height="140" rx="10"/>
+  <text x="36" y="254" class="er-h">user_instructions</text>
+  <line x1="20" y1="264" x2="280" y2="264" style="stroke:var(--border)"/>
+  <text x="36" y="284" class="er-k">id PK · user_id FK</text>
+  <text x="36" y="304" class="er-f">scope text</text>
+  <text x="36" y="324" class="er-f">text text</text>
+  <text x="36" y="344" class="er-f">created_at</text>
+  <text x="36" y="362" class="sub">global | schedule:&lt;id&gt; | module:… </text>
+
+  <!-- schedules -->
+  <rect class="box-sch" x="720" y="40" width="260" height="250" rx="10"/>
+  <text x="736" y="64" class="er-h">schedules</text>
+  <line x1="720" y1="74" x2="980" y2="74" style="stroke:var(--series-2)"/>
+  <text x="736" y="94" class="er-k">id PK · user_id FK</text>
+  <text x="736" y="114" class="er-f">kind (morning_brief|night_report|</text>
+  <text x="736" y="130" class="er-f">      reminder|custom)</text>
+  <text x="736" y="150" class="er-f">label text</text>
+  <text x="736" y="170" class="er-f">local_time "HH:MM"</text>
+  <text x="736" y="190" class="er-f">days int[] (0=Sun)</text>
+  <text x="736" y="210" class="er-f">channel text|call</text>
+  <text x="736" y="230" class="er-f">instructions text</text>
+  <text x="736" y="250" class="er-f">enabled bool</text>
+  <text x="736" y="270" class="er-f">next_run_at, last_run_at (UTC)</text>
+
+  <!-- processed_events -->
+  <rect class="box" x="720" y="316" width="260" height="70" rx="10"/>
+  <text x="736" y="340" class="er-h">processed_events</text>
+  <text x="736" y="362" class="er-f">id text PK ("msg:&lt;messageId&gt;")</text>
+  <text x="736" y="378" class="sub">webhook dedupe · no user link</text>
+
+  <!-- relationships -->
+  <path class="a-dat" d="M370,105 L280,105"/>
+  <text x="325" y="98" text-anchor="middle" class="lbl">1 : N</text>
+  <path class="a-dat" d="M370,210 C320,210 320,290 280,290"/>
+  <text x="350" y="282" text-anchor="middle" class="lbl">1 : N</text>
+  <path class="a-dat" d="M630,105 L720,105"/>
+  <text x="675" y="98" text-anchor="middle" class="lbl">1 : N</text>
+  <text x="500" y="290" text-anchor="middle" class="lbl">all FKs: ON DELETE CASCADE</text>
+</svg>
+</div>
+
+<!-- ============ 5. ONE TURN ============ -->
+<h2>5 · One inbound message, step by step</h2>
+<p>The webhook answers in milliseconds. The slow work (Claude and tools) runs in that user's queue, so a burst of texts is handled in order, and AgentPhone's retries are deduped.</p>
+<div class="card">
+<svg viewBox="0 0 1000 560" role="img" aria-labelledby="seqT">
+  <title id="seqT">Sequence of a single inbound message</title>
+  <defs>
+    <marker id="sA" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-1)"/></marker>
+    <marker id="sL" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-7)"/></marker>
+    <marker id="sD" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-3)"/></marker>
+  </defs>
+  <!-- lifelines at x: 90, 280, 500, 720, 910 -->
+  <g text-anchor="middle" font-weight="600">
+    <rect class="box" x="30" y="10" width="120" height="34" rx="8"/><text x="90" y="32">You</text>
+    <rect class="box-req" x="220" y="10" width="120" height="34" rx="8"/><text x="280" y="32">AgentPhone</text>
+    <rect class="box-req" x="440" y="10" width="120" height="34" rx="8"/><text x="500" y="32">Server</text>
+    <rect class="box-llm" x="660" y="10" width="120" height="34" rx="8"/><text x="720" y="32">Claude</text>
+    <rect class="box-dat" x="850" y="10" width="120" height="34" rx="8"/><text x="910" y="32">Postgres</text>
+  </g>
+  <line class="life" x1="90" y1="44" x2="90" y2="550"/>
+  <line class="life" x1="280" y1="44" x2="280" y2="550"/>
+  <line class="life" x1="500" y1="44" x2="500" y2="550"/>
+  <line class="life" x1="720" y1="44" x2="720" y2="550"/>
+  <line class="life" x1="910" y1="44" x2="910" y2="550"/>
+
+  <g class="lbl">
+    <path class="a-req" d="M90,70 L276,70" marker-end="url(#sA)"/><text x="185" y="63" text-anchor="middle">1 "move my brief to 6:30"</text>
+    <path class="a-req" d="M280,104 L496,104" marker-end="url(#sA)"/><text x="390" y="97" text-anchor="middle">2 agent.message + HMAC sig</text>
+    <path class="a-dat" d="M500,138 L906,138" marker-end="url(#sD)"/><text x="705" y="131" text-anchor="middle">3 claim msg id · find user (access check)</text>
+    <path class="a-req" d="M500,172 L284,172" marker-end="url(#sA)"/><text x="390" y="165" text-anchor="middle">4 200 OK — rest runs in your queue</text>
+    <path class="a-dat" d="M500,206 L906,206" marker-end="url(#sD)"/><text x="705" y="199" text-anchor="middle">5 load settings · instructions · schedules</text>
+    <path class="a-llm" d="M500,240 L716,240" marker-end="url(#sL)"/><text x="610" y="233" text-anchor="middle">6 system + history + &lt;profile&gt; + text</text>
+    <path class="a-llm" d="M720,274 L504,274" marker-end="url(#sL)"/><text x="610" y="267" text-anchor="middle">7 tool_use: update_schedule</text>
+    <path class="a-dat" d="M500,308 L906,308" marker-end="url(#sD)"/><text x="705" y="301" text-anchor="middle">8 UPDATE schedules WHERE user_id=… AND id=…</text>
+    <path class="a-llm" d="M500,342 L716,342" marker-end="url(#sL)"/><text x="610" y="335" text-anchor="middle">9 tool_result {ok, next_run}</text>
+    <path class="a-llm" d="M720,376 L504,376" marker-end="url(#sL)"/><text x="610" y="369" text-anchor="middle">10 final text (end_turn)</text>
+    <path class="a-dat" d="M500,410 L906,410" marker-end="url(#sD)"/><text x="705" y="403" text-anchor="middle">11 save history (append-only)</text>
+    <path class="a-req" d="M500,444 L284,444" marker-end="url(#sA)"/><text x="390" y="437" text-anchor="middle">12 POST /v1/messages</text>
+    <path class="a-req" d="M280,478 L94,478" marker-end="url(#sA)"/><text x="185" y="471" text-anchor="middle">13 "Done, 6:30 starting tomorrow"</text>
+  </g>
+  <rect x="490" y="226" width="20" height="164" rx="4" style="fill:var(--tint-7);stroke:var(--series-7)"/>
+  <text x="520" y="530" class="lbl">Steps 6–10 repeat for up to 8 tool rounds per message.</text>
+</svg>
+</div>
+
+<!-- ============ 6. SCHEDULER ============ -->
+<h2>6 · Scheduled runs (briefs &amp; reminders)</h2>
+<div class="card">
+<svg viewBox="0 0 1000 170" role="img" aria-labelledby="schT">
+  <title id="schT">Scheduler pipeline</title>
+  <defs><marker id="mS" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" style="fill:var(--series-2)"/></marker></defs>
+  <g text-anchor="middle">
+    <rect class="box-sch" x="10" y="40" width="170" height="80" rx="10"/><text x="95" y="68" font-weight="600">Tick (every min)</text><text x="95" y="88" class="sub">enabled AND</text><text x="95" y="104" class="sub">next_run_at ≤ now</text>
+    <rect class="box-sch" x="210" y="40" width="190" height="80" rx="10"/><text x="305" y="68" font-weight="600">Claim in one tx</text><text x="305" y="88" class="sub">FOR UPDATE SKIP LOCKED</text><text x="305" y="104" class="sub">advance next_run_at</text>
+    <rect class="box-sch" x="430" y="40" width="160" height="80" rx="10"/><text x="510" y="68" font-weight="600">&gt;30 min late?</text><text x="510" y="88" class="sub">skip (no 3am brief</text><text x="510" y="104" class="sub">after an outage)</text>
+    <rect class="box-llm" x="620" y="40" width="180" height="80" rx="10"/><text x="710" y="68" font-weight="600">composeScheduled()</text><text x="710" y="88" class="sub">profile + schedule</text><text x="710" y="104" class="sub">instructions → message</text>
+    <rect class="box-req" x="830" y="20" width="160" height="56" rx="10"/><text x="910" y="44" font-weight="600">text</text><text x="910" y="62" class="sub">/v1/messages</text>
+    <rect class="box-req" x="830" y="88" width="160" height="56" rx="10"/><text x="910" y="112" font-weight="600">call</text><text x="910" y="130" class="sub">/v1/calls (hosted prompt)</text>
+  </g>
+  <path class="a-sch" d="M180,80 L208,80" marker-end="url(#mS)"/>
+  <path class="a-sch" d="M400,80 L428,80" marker-end="url(#mS)"/>
+  <path class="a-sch" d="M590,80 L618,80" marker-end="url(#mS)"/>
+  <path class="a-sch" d="M800,70 L828,52" marker-end="url(#mS)"/>
+  <path class="a-sch" d="M800,90 L828,112" marker-end="url(#mS)"/>
+  <text x="500" y="160" text-anchor="middle" class="lbl">The delivered message is appended to your history, so replying "make it shorter" has context.</text>
+</svg>
+</div>
+
+<!-- ============ 7. ROADMAP ============ -->
+<h2>7 · Where we are</h2>
+<div class="legend"><span style="--c:var(--series-3)">Built &amp; deployed</span><span style="--c:var(--text-muted)">Planned</span></div>
+<div class="roadmap">
+  <div class="ph done"><b>0 · Skeleton</b>webhook, Postgres, Claude loop, onboarding<span class="st">✓ built</span></div>
+  <div class="ph done"><b>1 · Personalize</b>settings, instructions, schedules, scheduler<span class="st">✓ built</span></div>
+  <div class="ph done"><b>2 · Health</b>meals (photo), lifts, Apple Health; Whoop next<span class="st">◐ mostly built</span></div>
+  <div class="ph todo"><b>3 · Finance</b>Plaid: TD, Capital One, Robinhood<span class="st">planned</span></div>
+  <div class="ph todo"><b>4 · Notion</b>mirror; custom trackers done<span class="st">◐ trackers built</span></div>
+  <div class="ph done"><b>5 · Inventory</b>items + photos as a collection<span class="st">✓ built</span></div>
+  <div class="ph todo"><b>6 · Voice</b>webhook voice mode with tools<span class="st">planned</span></div>
+  <div class="ph todo"><b>7 · Self-improve</b>PR loop, evals, text-to-approve<span class="st">deferred</span></div>
+</div>
+
+<h2>Known limits of the current build</h2>
+<div class="card">
+<ul style="margin:0">
+  <li><b>Fixed tool set.</b> New kinds of <em>data</em> need no code (collections), but new kinds of <em>actions</em> (e.g. a new integration) do.</li>
+  <li><b>Inbound calls don't use your data.</b> Voice runs in AgentPhone hosted mode on the agent's static prompt. Outbound scheduled calls do get the composed brief.</li>
+  <li><b>Profile is stored in each user turn.</b> History grows with it, and is trimmed in chunks from 120 down to 60 messages.</li>
+  <li><b>Whoop, Plaid and Notion aren't connected yet.</b> They need developer credentials (see the README).</li>
+</ul>
+</div>
+
+</div>
+</body>
+</html>

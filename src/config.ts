@@ -1,0 +1,62 @@
+import { z } from "zod";
+
+/** Every env var the service reads, validated once (lazily, so pure modules are testable). */
+const phoneList = z
+  .string()
+  .default("")
+  .transform((s) => new Set(s.split(",").map((p) => p.trim()).filter(Boolean)));
+
+const EnvSchema = z.object({
+  PORT: z.coerce.number().int().min(1).max(65535).default(8080),
+  HOST: z.string().min(1).default("::"),
+  NODE_ENV: z.string().default("development"),
+
+  AGENTPHONE_API_KEY: z.string().min(1),
+  AGENTPHONE_BASE_URL: z.url().default("https://api.agentphone.ai"),
+  // The agent whose number users text. Outbound texts and calls go from it.
+  AGENTPHONE_AGENT_ID: z.string().min(1),
+  AGENTPHONE_WEBHOOK_SECRET: z.string().default(""),
+
+  ANTHROPIC_API_KEY: z.string().min(1),
+  CLAUDE_MODEL: z.string().default("claude-opus-5-5"),
+  CLAUDE_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
+
+  // Base for /media and setup links. Defaults to Railway's public domain.
+  PUBLIC_BASE_URL: z.string().default(""),
+  RAILWAY_PUBLIC_DOMAIN: z.string().default(""),
+
+  // Empty = embedded PGlite under ./.data (local dev only).
+  DATABASE_URL: z.string().default(""),
+
+  // The only source of admin status (synced to users.is_admin on boot).
+  ADMIN_PHONES: phoneList,
+  // On (default): anyone who texts the number gets onboarded.
+  // Off: only admins and ALLOWED_PHONES can start a conversation.
+  OPEN_SIGNUPS: z.enum(["true", "false", "1", "0", ""]).default("true").transform((v) => v !== "false" && v !== "0"),
+  ALLOWED_PHONES: phoneList,
+});
+
+export type Config = z.infer<typeof EnvSchema>;
+
+let cached: Config | undefined;
+
+export function getConfig(): Config {
+  if (!cached) {
+    const parsed = EnvSchema.safeParse(process.env);
+    if (!parsed.success) {
+      throw new Error(`invalid environment:\n${z.prettifyError(parsed.error)}`);
+    }
+    cached = parsed.data;
+    if (cached.NODE_ENV === "production" && !cached.DATABASE_URL) {
+      throw new Error("DATABASE_URL is required in production");
+    }
+  }
+  return cached;
+}
+
+export function publicBaseUrl(): string {
+  const cfg = getConfig();
+  if (cfg.PUBLIC_BASE_URL) return cfg.PUBLIC_BASE_URL.replace(/\/$/, "");
+  if (cfg.RAILWAY_PUBLIC_DOMAIN) return `https://${cfg.RAILWAY_PUBLIC_DOMAIN}`;
+  return `http://localhost:${cfg.PORT}`;
+}

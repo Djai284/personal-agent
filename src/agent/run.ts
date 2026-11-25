@@ -1,0 +1,214 @@
+import Anthropic from "@anthropic-ai/sdk";
+import type {
+  BetaContentBlock,
+  BetaContentBlockParam,
+  BetaMessageParam,
+  BetaTool,
+  BetaToolResultBlockParam,
+} from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import { redact, sendText, showTyping } from "../agentphone/client.js";
+import { getConfig } from "../config.js";
+import { listCollections, listConnections } from "../data.js";
+import type { Schedule, User } from "../db/schema.js";
+import { log } from "../log.js";
+import { getSettings, getUser, listInstructions, listSchedules, updateUser } from "../users.js";
+import { renderProfile, SYSTEM_PROMPT } from "./prompt.js";
+import { READ_ONLY_TOOL_DEFS, runTool, TOOL_DEFS, type ToolContext } from "./tools.js";
+
+let anthropic: Anthropic | undefined;
+function claude(): Anthropic {
+  anthropic ??= new Anthropic({ apiKey: getConfig().ANTHROPIC_API_KEY, maxRetries: 2, timeout: 120_000 });
+  return anthropic;
+}
+
+// Trim the transcript in chunks (not every turn) so the prompt cache survives.
+const MAX_HISTORY = 120;
+const KEEP_HISTORY = 60;
+const MAX_TOOL_ROUNDS = 10;
+const MAX_INBOUND_CHARS = 4000;
+
+/** Server-side fallback on a safety decline (not available on Haiku). */
+function fallback(model: string) {
+  if (model.startsWith("claude-haiku")) return {};
+  return { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" as const };
+}
+
+function textOf(content: BetaContentBlock[]): string {
+  return content
+    .filter((b) => b.type === "text")
+    .map((b) => (b as { text: string }).text)
+    .join("\n")
+    .trim();
+}
+
+/** A user message that a human typed (not tool results): a safe place to cut history. */
+function isHumanTurn(m: BetaMessageParam): boolean {
+  if (m.role !== "user") return false;
+  if (typeof m.content === "string") return true;
+  return !m.content.some((b) => b.type === "tool_result");
+}
+
+export function trimHistory(h: BetaMessageParam[]): BetaMessageParam[] {
+  if (h.length <= MAX_HISTORY) return h;
+  for (let i = h.length - KEEP_HISTORY; i < h.length; i++) {
+    if (isHumanTurn(h[i]!)) return h.slice(i);
+  }
+  return [];
+}
+
+async function profileFor(user: User): Promise<string> {
+  const [settings, instructions, schedules, collections, connections] = await Promise.all([
+    getSettings(user.id),
+    listInstructions(user.id),
+    listSchedules(user.id),
+    listCollections(user.id),
+    listConnections(user.id),
+  ]);
+  return renderProfile(user, settings, instructions, schedules, collections, connections, new Date());
+}
+
+/**
+ * Claude + tools until it answers (or the round cap). Appends to `history`
+ * in place and returns the final text.
+ */
+async function runLoop(
+  history: BetaMessageParam[],
+  tools: BetaTool[],
+  ctx: ToolContext,
+  opts: { readOnly?: boolean; label: string },
+): Promise<string> {
+  const cfg = getConfig();
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const started = Date.now();
+    const res = await claude().beta.messages.create({
+      model: cfg.CLAUDE_MODEL,
+      max_tokens: 16000,
+      system: SYSTEM_PROMPT,
+      tools,
+      messages: history,
+      cache_control: { type: "ephemeral" },
+      output_config: { effort: cfg.CLAUDE_EFFORT },
+      ...fallback(cfg.CLAUDE_MODEL),
+    });
+    history.push({ role: "assistant", content: res.content });
+    log.info("claude", {
+      who: redact(ctx.user.phone),
+      run: opts.label,
+      ms: Date.now() - started,
+      stop: res.stop_reason,
+      in: res.usage.input_tokens,
+      out: res.usage.output_tokens,
+      cache_read: res.usage.cache_read_input_tokens ?? 0,
+    });
+    if (res.stop_reason === "refusal") return "Sorry, I can't help with that one.";
+    if (res.stop_reason === "pause_turn") continue;
+    if (res.stop_reason !== "tool_use") return textOf(res.content);
+    const results: BetaToolResultBlockParam[] = [];
+    for (const b of res.content) {
+      if (b.type !== "tool_use") continue;
+      const out = await runTool(b.name, b.input, ctx, opts.readOnly);
+      log.info("tool", { who: redact(ctx.user.phone), tool: b.name, ok: out.ok });
+      results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out), is_error: !out.ok });
+    }
+    history.push({ role: "user", content: results });
+  }
+  return "";
+}
+
+export interface Inbound {
+  text: string;
+  /** Stored /media URLs of photos in this message. */
+  photos?: string[];
+  /** Attachments we couldn't read (video, unsupported formats). */
+  unreadableAttachments?: number;
+  channel?: string | undefined;
+  conversationId?: string | undefined;
+}
+
+/** One inbound message, end to end. Never throws. */
+export async function handleInbound(user: User, msg: Inbound): Promise<void> {
+  const typing = setInterval(() => void showTyping(msg.conversationId ?? user.conversationId), 4_000);
+  void showTyping(msg.conversationId ?? user.conversationId);
+  try {
+    const photos = msg.photos ?? [];
+    const ctx: ToolContext = { user, photos };
+    const history = trimHistory(user.history ?? []);
+    let text = msg.text.slice(0, MAX_INBOUND_CHARS);
+    if (photos.length) text = `${text}\n\n[sent ${photos.length} photo${photos.length > 1 ? "s" : ""}]`.trim();
+    if (msg.unreadableAttachments) text = `${text}\n\n[also sent ${msg.unreadableAttachments} attachment(s) you can't open]`.trim();
+    const profile = await profileFor(user);
+    const content: BetaContentBlockParam[] = [
+      ...photos.map((url) => ({ type: "image" as const, source: { type: "url" as const, url } })),
+      { type: "text", text: `${profile}\n\n${text || "(empty message)"}` },
+    ];
+    history.push({ role: "user", content: photos.length ? content : `${profile}\n\n${text || "(empty message)"}` });
+
+    let reply = await runLoop(history, TOOL_DEFS, ctx, { label: "chat" });
+    // Ending on a tool round would leave the transcript unanswerable next turn.
+    if (history[history.length - 1]?.role === "user") history.push({ role: "assistant", content: reply || "…" });
+
+    await updateUser(user.id, {
+      history,
+      ...(msg.channel ? { lastChannel: msg.channel } : {}),
+      ...(msg.conversationId ? { conversationId: msg.conversationId } : {}),
+    });
+    if (!reply) reply = "Sorry, I lost my train of thought. Could you say that again?";
+    await sendText(user.phone, reply);
+  } catch (err) {
+    log.error("turn failed", { who: redact(user.phone), err: err instanceof Error ? err.stack : String(err) });
+    await sendText(user.phone, "Something glitched on my end. Mind sending that again?");
+  } finally {
+    clearInterval(typing);
+  }
+}
+
+/** Recent chat as plain text (no tool calls, thinking or photos), as light context. */
+function plainTurns(h: BetaMessageParam[]): BetaMessageParam[] {
+  const out: BetaMessageParam[] = [];
+  for (const m of h) {
+    if (typeof m.content === "string") out.push({ role: m.role, content: m.content });
+    else if (m.role === "assistant") {
+      const t = textOf(m.content as BetaContentBlock[]);
+      if (t) out.push({ role: "assistant", content: t });
+    } else {
+      const t = (m.content as BetaContentBlockParam[])
+        .filter((b) => b.type === "text")
+        .map((b) => (b as { text: string }).text)
+        .join("\n");
+      if (t) out.push({ role: "user", content: t });
+    }
+  }
+  while (out[0]?.role === "assistant") out.shift();
+  return out;
+}
+
+/**
+ * Write what a schedule should say right now, following the user's
+ * instructions for it. It can look up their data (read-only tools) but can't
+ * change anything.
+ */
+export async function composeScheduled(user: User, schedule: Schedule): Promise<string> {
+  const task =
+    `<scheduled_run id="${schedule.id}" kind="${schedule.kind}" label="${schedule.label}" channel="${schedule.channel}">\n` +
+    `It's time for this schedule. Write exactly the message to deliver now${schedule.channel === "call" ? " (it will be spoken on a phone call, so no lists or symbols)" : ""}.\n` +
+    `Follow the schedule's instructions and every global or schedule:${schedule.id} instruction in the profile.\n` +
+    `Look up whatever of their data is relevant (find_entries, summarize_entries), e.g. yesterday's or today's intake against targets, recent workouts, synced health metrics. ` +
+    `Only state facts you looked up; leave out anything that has no data rather than mentioning it, unless the user asked to be reminded about it.\n` +
+    (schedule.instructions ? `Schedule instructions: ${schedule.instructions}\n` : "") +
+    `Your final reply is sent verbatim, so output only the message.\n</scheduled_run>`;
+  const history: BetaMessageParam[] = [
+    ...plainTurns(trimHistory(user.history ?? []).slice(-20)),
+    { role: "user", content: `${await profileFor(user)}\n\n${task}` },
+  ];
+  return runLoop(history, READ_ONLY_TOOL_DEFS, { user }, { readOnly: true, label: `schedule:${schedule.id}` });
+}
+
+/** Record a delivered scheduled message so the user's replies have context. */
+export async function recordScheduled(userId: string, schedule: Schedule, delivered: string): Promise<void> {
+  const user = await getUser(userId);
+  if (!user) return;
+  const history = [...(user.history ?? [])];
+  history.push({ role: "user", content: `[automated: "${schedule.label}" ran by ${schedule.channel}]` });
+  history.push({ role: "assistant", content: delivered });
+  await updateUser(userId, { history });
+}

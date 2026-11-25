@@ -1,0 +1,509 @@
+import type { BetaTool } from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import { z } from "zod";
+import type { User } from "../db/schema.js";
+import { connectAppleHealth } from "../integrations/apple-health.js";
+import {
+  addEntry,
+  deleteEntry,
+  NAME_RE,
+  queryEntries,
+  summarize,
+  updateEntry,
+  upsertCollection,
+} from "../data.js";
+import { formatLocal, isValidLocalTime, isValidTimezone, parseUserTime } from "../schedule/time.js";
+import {
+  addInstruction,
+  createDefaultSchedules,
+  createSchedule,
+  deleteSchedule,
+  deleteSetting,
+  getUser,
+  removeInstruction,
+  rescheduleAll,
+  setSetting,
+  updateSchedule,
+  updateUser,
+} from "../users.js";
+
+/** Everything a tool may touch: the current user, and nothing else. */
+export interface ToolContext {
+  user: User;
+  /** Stored URLs of photos the user sent in this turn (attachable to entries). */
+  photos?: string[];
+}
+
+type Result = { ok: true; [k: string]: unknown } | { ok: false; error: string };
+
+interface ToolDef<S extends z.ZodType> {
+  def: BetaTool;
+  schema: S;
+  run: (input: z.infer<S>, ctx: ToolContext) => Promise<Result>;
+}
+
+function tool<S extends z.ZodType>(t: ToolDef<S>): ToolDef<S> {
+  return t;
+}
+
+const Days = z.array(z.number().int().min(0).max(6)).min(1).max(7);
+const LocalTime = z.string().refine(isValidLocalTime, "use 24h HH:MM, e.g. 07:00");
+const Channel = z.enum(["text", "call"]);
+const SCHEDULE_KINDS = ["morning_brief", "night_report", "reminder", "custom"] as const;
+
+const DAYS_SCHEMA = {
+  type: "array",
+  items: { type: "integer", minimum: 0, maximum: 6 },
+  description: "Days it runs, 0 = Sunday … 6 = Saturday. Omit for every day.",
+};
+
+async function needTimezone(ctx: ToolContext): Promise<string | undefined> {
+  // Re-read: the timezone may have been set earlier in this same turn.
+  const fresh = await getUser(ctx.user.id);
+  if (fresh) ctx.user = fresh;
+  return ctx.user.timezone ?? undefined;
+}
+
+const TOOLS = [
+  tool({
+    def: {
+      name: "update_profile",
+      description:
+        "Save the user's name and/or IANA timezone (e.g. America/New_York for Eastern). Setting the timezone the first time finishes onboarding and turns on the default briefs (07:00 morning, 19:00 night, by text). Changing it later keeps every schedule at the same local time.",
+      input_schema: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          timezone: { type: "string", description: "IANA zone name" },
+        },
+      },
+    },
+    schema: z.object({ name: z.string().trim().min(1).max(80).optional(), timezone: z.string().optional() }),
+    async run(input, ctx) {
+      if (input.timezone && !isValidTimezone(input.timezone)) {
+        return { ok: false, error: `unknown timezone ${input.timezone}; use an IANA name like America/New_York` };
+      }
+      const firstTimezone = !!input.timezone && !ctx.user.timezone;
+      await updateUser(ctx.user.id, {
+        ...(input.name ? { name: input.name } : {}),
+        ...(input.timezone ? { timezone: input.timezone } : {}),
+        ...(firstTimezone && !ctx.user.onboardedAt ? { onboardedAt: new Date() } : {}),
+      });
+      if (input.timezone) {
+        if (firstTimezone) await createDefaultSchedules(ctx.user.id, input.timezone);
+        else await rescheduleAll(ctx.user.id, input.timezone);
+      }
+      ctx.user = (await getUser(ctx.user.id)) ?? ctx.user;
+      return { ok: true, defaults_created: firstTimezone };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "set_setting",
+      description:
+        "Save a per-user setting or fact the user gave you (targets, routines, preferences), e.g. key 'protein_target_g' value 160, or key 'morning_routine' value a list of steps. Overwrites the key.",
+      input_schema: {
+        type: "object",
+        properties: {
+          key: { type: "string", description: "snake_case" },
+          value: { description: "any JSON value" },
+        },
+        required: ["key", "value"],
+      },
+    },
+    schema: z.object({ key: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), value: z.unknown() }),
+    async run(input, ctx) {
+      await setSetting(ctx.user.id, input.key, input.value ?? null);
+      return { ok: true };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "delete_setting",
+      description: "Remove a setting the user no longer wants kept.",
+      input_schema: { type: "object", properties: { key: { type: "string" } }, required: ["key"] },
+    },
+    schema: z.object({ key: z.string() }),
+    async run(input, ctx) {
+      return (await deleteSetting(ctx.user.id, input.key)) ? { ok: true } : { ok: false, error: "no such setting" };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "add_instruction",
+      description:
+        "Remember a standing instruction about how the user wants you to behave, in their words. scope 'global' applies everywhere; 'schedule:<id>' applies only to that schedule.",
+      input_schema: {
+        type: "object",
+        properties: {
+          text: { type: "string" },
+          scope: { type: "string", description: "global (default) or schedule:<id>" },
+        },
+        required: ["text"],
+      },
+    },
+    schema: z.object({
+      text: z.string().trim().min(1).max(1000),
+      scope: z
+        .string()
+        .regex(/^(global|schedule:\d+|module:[a-z_]+|integration:[a-z_]+)$/)
+        .default("global"),
+    }),
+    async run(input, ctx) {
+      const r = await addInstruction(ctx.user.id, input.scope, input.text);
+      return { ok: true, id: r.id };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "remove_instruction",
+      description: "Forget a standing instruction by id.",
+      input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+    },
+    schema: z.object({ id: z.number().int() }),
+    async run(input, ctx) {
+      return (await removeInstruction(ctx.user.id, input.id)) ? { ok: true } : { ok: false, error: "no such instruction" };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "create_schedule",
+      description:
+        "Create a recurring message or call at a local time: a brief, a reminder, or anything the user asks for. Put what the user wants it to say or do, in their words, in instructions.",
+      input_schema: {
+        type: "object",
+        properties: {
+          kind: { type: "string", enum: [...SCHEDULE_KINDS] },
+          label: { type: "string", description: "short name, e.g. 'Water reminder'" },
+          local_time: { type: "string", description: "24h HH:MM in the user's timezone" },
+          days: DAYS_SCHEMA,
+          channel: { type: "string", enum: ["text", "call"], description: "default text" },
+          instructions: { type: "string" },
+        },
+        required: ["kind", "label", "local_time"],
+      },
+    },
+    schema: z.object({
+      kind: z.enum(SCHEDULE_KINDS),
+      label: z.string().trim().min(1).max(80),
+      local_time: LocalTime,
+      days: Days.optional(),
+      channel: Channel.default("text"),
+      instructions: z.string().max(2000).default(""),
+    }),
+    async run(input, ctx) {
+      const tz = await needTimezone(ctx);
+      if (!tz) return { ok: false, error: "ask the user's timezone first" };
+      const s = await createSchedule(ctx.user.id, tz, {
+        kind: input.kind,
+        label: input.label,
+        localTime: input.local_time,
+        days: input.days ?? [0, 1, 2, 3, 4, 5, 6],
+        channel: input.channel,
+        instructions: input.instructions,
+        enabled: true,
+      });
+      return { ok: true, id: s.id, next_run_utc: s.nextRunAt?.toISOString() ?? null };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "update_schedule",
+      description:
+        "Change a schedule: time, days, text vs call, its instructions, or pause/resume it (enabled). Only send the fields that change.",
+      input_schema: {
+        type: "object",
+        properties: {
+          id: { type: "integer" },
+          label: { type: "string" },
+          local_time: { type: "string" },
+          days: DAYS_SCHEMA,
+          channel: { type: "string", enum: ["text", "call"] },
+          instructions: { type: "string", description: "replaces the previous instructions" },
+          enabled: { type: "boolean" },
+        },
+        required: ["id"],
+      },
+    },
+    schema: z.object({
+      id: z.number().int(),
+      label: z.string().trim().min(1).max(80).optional(),
+      local_time: LocalTime.optional(),
+      days: Days.optional(),
+      channel: Channel.optional(),
+      instructions: z.string().max(2000).optional(),
+      enabled: z.boolean().optional(),
+    }),
+    async run(input, ctx) {
+      const tz = await needTimezone(ctx);
+      if (!tz) return { ok: false, error: "ask the user's timezone first" };
+      const s = await updateSchedule(ctx.user.id, tz, input.id, {
+        ...(input.label !== undefined ? { label: input.label } : {}),
+        ...(input.local_time !== undefined ? { localTime: input.local_time } : {}),
+        ...(input.days !== undefined ? { days: input.days } : {}),
+        ...(input.channel !== undefined ? { channel: input.channel } : {}),
+        ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+      });
+      if (!s) return { ok: false, error: "no such schedule" };
+      return { ok: true, next_run_utc: s.nextRunAt?.toISOString() ?? null };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "delete_schedule",
+      description: "Delete a schedule permanently (use update_schedule enabled=false to pause instead).",
+      input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+    },
+    schema: z.object({ id: z.number().int() }),
+    async run(input, ctx) {
+      return (await deleteSchedule(ctx.user.id, input.id)) ? { ok: true } : { ok: false, error: "no such schedule" };
+    },
+  }),
+
+  // ---------------- collections & entries ----------------
+
+  tool({
+    def: {
+      name: "define_collection",
+      description:
+        "Create or reshape a collection: a list of things the user tracks (meals, lifts, inventory, supplements, anything). Use a short snake_case name. fields are loose hints about what entries usually contain (name -> description, null removes); settings hold targets or preferences (e.g. {\"daily_targets\": {\"protein_g\": 160}}; null removes a key). Nothing is enforced; entries can carry any keys.",
+      input_schema: {
+        type: "object",
+        properties: {
+          name: { type: "string" },
+          description: { type: "string" },
+          fields: { type: "object", additionalProperties: { type: ["string", "null"] } },
+          settings: { type: "object" },
+          archived: { type: "boolean", description: "true hides it (data is kept)" },
+        },
+        required: ["name"],
+      },
+    },
+    schema: z.object({
+      name: z.string().regex(NAME_RE, "snake_case, starts with a letter"),
+      description: z.string().max(1000).optional(),
+      fields: z.record(z.string(), z.string().max(300).nullable()).optional(),
+      settings: z.record(z.string(), z.unknown()).optional(),
+      archived: z.boolean().optional(),
+    }),
+    async run(input, ctx) {
+      const c = await upsertCollection(ctx.user.id, input.name, input);
+      return { ok: true, collection: { name: c.name, description: c.description, fields: c.fields, settings: c.settings } };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "log_entry",
+      description:
+        "Save one thing the user did, ate, bought, owns, measured, etc. into a collection (created automatically if new). data is free-form JSON: use clear snake_case keys and plain numbers for anything that might be totaled later (calories, protein_g, weight_lb, price_usd). occurred_at is when it happened, in the user's local time as 'YYYY-MM-DD HH:MM' (default now). attach_photos links the photos the user sent this turn.",
+      input_schema: {
+        type: "object",
+        properties: {
+          collection: { type: "string" },
+          data: { type: "object" },
+          note: { type: "string" },
+          occurred_at: { type: "string" },
+          attach_photos: { type: "boolean" },
+          collection_description: { type: "string", description: "only used if the collection is new" },
+        },
+        required: ["collection", "data"],
+      },
+    },
+    schema: z.object({
+      collection: z.string().regex(NAME_RE, "snake_case, starts with a letter"),
+      data: z.record(z.string(), z.unknown()),
+      note: z.string().max(2000).optional(),
+      occurred_at: z.string().optional(),
+      attach_photos: z.boolean().optional(),
+      collection_description: z.string().max(1000).optional(),
+    }),
+    async run(input, ctx) {
+      const tz = ctx.user.timezone ?? "UTC";
+      const when = input.occurred_at ? parseUserTime(input.occurred_at, tz) : undefined;
+      if (input.occurred_at && !when) return { ok: false, error: "occurred_at must look like 'YYYY-MM-DD HH:MM'" };
+      const e = await addEntry(
+        ctx.user.id,
+        input.collection,
+        { data: input.data, note: input.note, occurredAt: when, media: input.attach_photos ? (ctx.photos ?? []) : [] },
+        input.collection_description,
+      );
+      return { ok: true, id: e.id };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "update_entry",
+      description: "Correct an entry: data keys are merged (null removes a key), note replaced, time moved, photos from this turn added.",
+      input_schema: {
+        type: "object",
+        properties: {
+          id: { type: "integer" },
+          data: { type: "object" },
+          note: { type: "string" },
+          occurred_at: { type: "string" },
+          attach_photos: { type: "boolean" },
+        },
+        required: ["id"],
+      },
+    },
+    schema: z.object({
+      id: z.number().int(),
+      data: z.record(z.string(), z.unknown()).optional(),
+      note: z.string().max(2000).optional(),
+      occurred_at: z.string().optional(),
+      attach_photos: z.boolean().optional(),
+    }),
+    async run(input, ctx) {
+      const when = input.occurred_at ? parseUserTime(input.occurred_at, ctx.user.timezone ?? "UTC") : undefined;
+      const e = await updateEntry(ctx.user.id, input.id, {
+        data: input.data,
+        note: input.note,
+        occurredAt: when,
+        addMedia: input.attach_photos ? ctx.photos : undefined,
+      });
+      return e ? { ok: true } : { ok: false, error: "no such entry" };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "delete_entry",
+      description: "Delete an entry by id.",
+      input_schema: { type: "object", properties: { id: { type: "integer" } }, required: ["id"] },
+    },
+    schema: z.object({ id: z.number().int() }),
+    async run(input, ctx) {
+      return (await deleteEntry(ctx.user.id, input.id)) ? { ok: true } : { ok: false, error: "no such entry" };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "find_entries",
+      description:
+        "Look up the user's entries, newest first: by collection, local time range ('YYYY-MM-DD' or 'YYYY-MM-DD HH:MM', until is exclusive), and/or a text search over notes and data. Use it to answer questions about their life and before updating an entry.",
+      input_schema: {
+        type: "object",
+        properties: {
+          collection: { type: "string" },
+          since: { type: "string" },
+          until: { type: "string" },
+          search: { type: "string" },
+          limit: { type: "integer", description: "default 30, max 200" },
+        },
+      },
+    },
+    schema: z.object({
+      collection: z.string().optional(),
+      since: z.string().optional(),
+      until: z.string().optional(),
+      search: z.string().max(200).optional(),
+      limit: z.number().int().min(1).max(200).default(30),
+    }),
+    async run(input, ctx) {
+      const tz = ctx.user.timezone ?? "UTC";
+      const rows = await queryEntries(ctx.user.id, {
+        collection: input.collection,
+        since: input.since ? parseUserTime(input.since, tz) : undefined,
+        until: input.until ? parseUserTime(input.until, tz) : undefined,
+        search: input.search,
+        limit: input.limit,
+      });
+      return {
+        ok: true,
+        count: rows.length,
+        entries: rows.map((e) => ({
+          id: e.id,
+          collection: e.collection,
+          when: formatLocal(e.occurredAt, tz),
+          data: e.data,
+          ...(e.note ? { note: e.note } : {}),
+          ...(e.media.length ? { photos: e.media.length } : {}),
+          ...(e.source !== "chat" ? { source: e.source } : {}),
+        })),
+      };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "summarize_entries",
+      description:
+        "Total numeric fields of a collection over a local time range, optionally per day/week/month (e.g. protein_g and calories today; spend per week). Non-numeric values are ignored.",
+      input_schema: {
+        type: "object",
+        properties: {
+          collection: { type: "string" },
+          fields: { type: "array", items: { type: "string" } },
+          since: { type: "string" },
+          until: { type: "string" },
+          group_by: { type: "string", enum: ["none", "day", "week", "month"] },
+        },
+        required: ["collection", "fields"],
+      },
+    },
+    schema: z.object({
+      collection: z.string(),
+      fields: z.array(z.string()).min(1).max(10),
+      since: z.string().optional(),
+      until: z.string().optional(),
+      group_by: z.enum(["none", "day", "week", "month"]).default("none"),
+    }),
+    async run(input, ctx) {
+      const tz = ctx.user.timezone ?? "UTC";
+      const rows = await summarize(ctx.user.id, {
+        collection: input.collection,
+        fields: input.fields,
+        since: input.since ? parseUserTime(input.since, tz) : undefined,
+        until: input.until ? parseUserTime(input.until, tz) : undefined,
+        groupBy: input.group_by,
+        timezone: tz,
+      });
+      return { ok: true, rows };
+    },
+  }),
+
+  // ---------------- integrations ----------------
+
+  tool({
+    def: {
+      name: "connect_apple_health",
+      description:
+        "Set up Apple Health syncing for the user. Returns their private upload URL and setup steps to text them. Calling it again issues a new URL (the old one stops working).",
+      input_schema: { type: "object", properties: {} },
+    },
+    schema: z.object({}),
+    async run(_input, ctx) {
+      return { ok: true, ...(await connectAppleHealth(ctx.user.id)) };
+    },
+  }),
+];
+
+export const TOOL_DEFS: BetaTool[] = TOOLS.map((t) => t.def);
+
+/** What scheduled runs may use: read-only lookups. */
+const READ_ONLY = new Set(["find_entries", "summarize_entries"]);
+export const READ_ONLY_TOOL_DEFS: BetaTool[] = TOOLS.filter((t) => READ_ONLY.has(t.def.name)).map((t) => t.def);
+
+/** Validate and run one tool call. Never throws; errors go back to the model. */
+export async function runTool(name: string, rawInput: unknown, ctx: ToolContext, readOnly = false): Promise<Result> {
+  if (readOnly && !READ_ONLY.has(name)) return { ok: false, error: `${name} isn't available here` };
+  const t = TOOLS.find((x) => x.def.name === name);
+  if (!t) return { ok: false, error: `unknown tool ${name}` };
+  const parsed = t.schema.safeParse(rawInput);
+  if (!parsed.success) return { ok: false, error: z.prettifyError(parsed.error) };
+  try {
+    return await (t.run as (i: unknown, c: ToolContext) => Promise<Result>)(parsed.data, ctx);
+  } catch (err) {
+    return { ok: false, error: `internal error: ${String(err).slice(0, 200)}` };
+  }
+}

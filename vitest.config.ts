@@ -1,0 +1,15 @@
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  test: {
+    include: ["tests/**/*.test.ts"],
+    testTimeout: 20_000,
+    // Dummy values so modules that read config can load; tests never call out.
+    env: {
+      AGENTPHONE_API_KEY: "test",
+      AGENTPHONE_AGENT_ID: "test-agent",
+      ANTHROPIC_API_KEY: "test",
+      PUBLIC_BASE_URL: "https://agent.test",
+    },
+  },
+});
