@@ -1,7 +1,8 @@
 import { serve } from "@hono/node-server";
 import { Hono } from "hono";
-import { getConfig } from "./config.js";
+import { getConfig, publicBaseUrl } from "./config.js";
 import { closeDb, dbReady, initDb } from "./db/index.js";
+import { contactVcf } from "./legal/contact.js";
 import { homeHtml, termsHtml } from "./legal/pages.js";
 import { log } from "./log.js";
 import { drain, pending } from "./queue.js";
@@ -17,6 +18,16 @@ const app = new Hono();
 const pageOpts = () => ({ contactEmail: cfg.PRIVACY_CONTACT_EMAIL, agentNumber: cfg.AGENT_PHONE_DISPLAY });
 app.get("/", (c) => c.html(homeHtml(pageOpts())));
 app.get("/terms", (c) => c.html(termsHtml(pageOpts())));
+// The agent's contact card (tap to save in Contacts).
+app.get("/contact.vcf", async (c) => {
+  const phone = cfg.AGENT_PHONE_DISPLAY.replace(/[^\d+]/g, "");
+  if (!phone) return c.text("not configured", 404);
+  const vcf = await contactVcf({ name: "Personal Agent", phone, url: publicBaseUrl() });
+  return c.body(vcf, 200, {
+    "Content-Type": "text/vcard; charset=utf-8",
+    "Content-Disposition": 'attachment; filename="Personal Agent.vcf"',
+  });
+});
 // Railway healthcheck: 503 until the database is migrated.
 app.get("/health", (c) => c.json({ ok: dbReady(), queue: pending() }, dbReady() ? 200 : 503));
 app.route("/", webhooks);
