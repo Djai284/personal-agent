@@ -99,5 +99,6 @@ export function privacyHtml(opts: { contactEmail: string; agentNumber: string })
 
 <h2>Contact</h2>
 <p>Questions or requests: ${contact}.</p>
+<p class="muted" style="margin-top:40px;font-size:14px"><a href="/">Home</a> · <a href="/terms">Terms of Service</a></p>
 </main></body></html>`;
 }

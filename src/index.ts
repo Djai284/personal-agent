@@ -2,6 +2,7 @@ import { serve } from "@hono/node-server";
 import { Hono } from "hono";
 import { getConfig } from "./config.js";
 import { closeDb, dbReady, initDb } from "./db/index.js";
+import { homeHtml, termsHtml } from "./legal/pages.js";
 import { log } from "./log.js";
 import { drain, pending } from "./queue.js";
 import { integrationRoutes, startNotionPoller, startWhoopPoller } from "./routes/integrations.js";
@@ -13,7 +14,9 @@ import { syncAdmins } from "./users.js";
 const cfg = getConfig();
 const app = new Hono();
 
-app.get("/", (c) => c.text("AgentPhone personal agent."));
+const pageOpts = () => ({ contactEmail: cfg.PRIVACY_CONTACT_EMAIL, agentNumber: cfg.AGENT_PHONE_DISPLAY });
+app.get("/", (c) => c.html(homeHtml(pageOpts())));
+app.get("/terms", (c) => c.html(termsHtml(pageOpts())));
 // Railway healthcheck: 503 until the database is migrated.
 app.get("/health", (c) => c.json({ ok: dbReady(), queue: pending() }, dbReady() ? 200 : 503));
 app.route("/", webhooks);
