@@ -244,7 +244,7 @@ export async function upsertEntries(
 
 export async function listConnections(userId: string) {
   return db()
-    .select({ provider: connections.provider, lastSyncAt: connections.lastSyncAt })
+    .select({ provider: connections.provider, lastSyncAt: connections.lastSyncAt, data: connections.data })
     .from(connections)
     .where(eq(connections.userId, userId));
 }

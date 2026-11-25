@@ -154,7 +154,8 @@ function queueNotion(userId: string, after?: (pushed: number) => Promise<void>) 
       if (pushed) log.info("notion sync", { pushed });
       await after?.(pushed);
     } catch (err) {
-      log.warn("notion sync failed", { err: String(err).slice(0, 300) });
+      const cause = err instanceof Error && err.cause ? String(err.cause) : "";
+      log.warn("notion sync failed", { err: String(err).slice(-300), cause: cause.slice(0, 300) });
     }
   })();
 }
@@ -172,8 +173,9 @@ integrationRoutes.get("/oauth/notion/callback", async (c) => {
   if (error) return c.html(page("Notion not connected", "No problem. You can try again any time by asking your agent."));
   const userId = state ? await consumeState(state, "notion") : undefined;
   if (!userId || !code) return c.html(page("Link expired", "Ask your agent to connect Notion again for a fresh link."), 400);
+  let root: { url?: string | undefined };
   try {
-    await completeNotionConnect(userId, code);
+    root = await completeNotionConnect(userId, code);
   } catch (err) {
     log.error("notion connect failed", { err: String(err).slice(0, 300) });
     return c.html(
@@ -181,15 +183,17 @@ integrationRoutes.get("/oauth/notion/callback", async (c) => {
       500,
     );
   }
-  queueNotion(userId, async (pushed) => {
+  // Confirm right away; the first copy can take a few minutes and must not block (or swallow) this.
+  void (async () => {
     const user = await getUser(userId);
     if (user) {
       await sendText(
         user.phone,
-        `Notion is connected. I made a "Personal Agent" page with a database for each thing you track${pushed ? ` and copied over ${pushed} entries` : ""}. New entries will show up there automatically.`,
+        `Notion is connected. I'm setting up a "Personal Agent" page with a database for each thing you track; it'll fill in over the next few minutes.${root.url ? ` ${root.url}` : ""}`,
       );
     }
-  });
+  })();
+  queueNotion(userId);
   return c.html(page("Notion connected ✓", "You can close this page. Look for the “Personal Agent” page in your Notion."));
 });
 

@@ -77,8 +77,9 @@ describe("notion sync", () => {
         const body = init?.body ? JSON.parse(String(init.body)) : undefined;
         calls.push({ method: init?.method ?? "GET", path, body });
         if (path === "/oauth/token") return json({ access_token: "nt", refresh_token: "nr", workspace_name: "Jai's Notion" });
-        if (path === "/pages" && body?.parent?.type === "workspace") return json({ id: "root" });
-        if (path === "/databases") return json({ id: `db-${++n}`, data_sources: [{ id: `ds-${n}` }] });
+        if (path === "/pages" && body?.parent?.type === "workspace") return json({ id: "root", url: "https://notion.so/root" });
+        if (path === "/databases") return json({ id: `db-${++n}`, url: `https://notion.so/db-${n}`, data_sources: [{ id: `ds-${n}` }] });
+        if (init?.method === "GET" || !init?.method) return json({ url: `https://notion.so${path}` });
         if (path === "/pages") return json({ id: `page-${++n}` });
         if (path.startsWith("/pages/") || path.startsWith("/data_sources/")) return json({});
         return json({ message: "unexpected" }, 404);
@@ -114,6 +115,13 @@ describe("notion sync", () => {
     expect(calls.find((c) => c.path.startsWith("/data_sources/"))?.body.properties).toEqual({ protein_g: { number: {} } });
     const patch = calls.find((c) => c.method === "PATCH" && c.path.startsWith("/pages/"));
     expect(patch?.body.properties.protein_g).toEqual({ number: 18 });
+    // Regression: the cursor must catch up (it used to re-push the last entry forever).
+    expect(await syncNotion(u.id)).toBe(0);
+    expect(await syncNotion(u.id)).toBe(0);
+
+    // The agent can see the database link.
+    const { listCollections } = await import("../src/data.js");
+    expect((await listCollections(u.id)).find((c) => c.name === "meals")?.refs.notion_url).toMatch(/^https:\/\/notion\.so\/db-/);
 
     // Deleting trashes the Notion row.
     calls.length = 0;

@@ -1,4 +1,4 @@
-import { and, asc, eq, gt, gte, or } from "drizzle-orm";
+import { and, asc, eq, gt, gte, or, sql } from "drizzle-orm";
 import { getConfig, publicBaseUrl } from "../config.js";
 import { db } from "../db/index.js";
 import { type Collection, collections, connections, type Entry, entries } from "../db/schema.js";
@@ -94,7 +94,7 @@ async function notion<T>(userId: string, method: string, path: string, body?: un
         method,
         headers: { Authorization: `Bearer ${token}`, "Notion-Version": VERSION, "Content-Type": "application/json" },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(60_000),
       }),
     );
   let res = await call(await accessTokenFor(userId, PROVIDER, refresh));
@@ -112,12 +112,18 @@ async function notion<T>(userId: string, method: string, path: string, body?: un
 // ---- connect ----
 
 /** Callback: store tokens, then create (or find) the root page. */
-export async function completeNotionConnect(userId: string, code: string): Promise<string | undefined> {
+export async function completeNotionConnect(userId: string, code: string): Promise<{ workspace?: string | undefined; url?: string | undefined }> {
   const t = await tokenRequest({ grant_type: "authorization_code", code, redirect_uri: redirectUri() });
   await saveConnection(userId, PROVIDER, t, { workspace_name: t.workspace_name ?? null });
   const root = await createRootPage(userId);
-  await setConnData(userId, { root_page_id: root, workspace_name: t.workspace_name ?? null, cursor: null, cursor_id: 0 });
-  return t.workspace_name;
+  await setConnData(userId, {
+    root_page_id: root.id,
+    root_url: root.url ?? null,
+    workspace_name: t.workspace_name ?? null,
+    cursor: null,
+    cursor_id: 0,
+  });
+  return { workspace: t.workspace_name, url: root.url };
 }
 
 async function connData(userId: string): Promise<Record<string, unknown> | undefined> {
@@ -143,7 +149,7 @@ const ROOT_TITLE = "Personal Agent";
  * A top-level "Personal Agent" page in the workspace. If the workspace parent
  * isn't allowed, fall back to the first page the user shared during consent.
  */
-async function createRootPage(userId: string): Promise<string> {
+async function createRootPage(userId: string): Promise<{ id: string; url?: string | undefined }> {
   const props = { title: { title: [{ text: { content: ROOT_TITLE } }] } };
   const intro = [
     {
@@ -160,13 +166,13 @@ async function createRootPage(userId: string): Promise<string> {
     },
   ];
   try {
-    const p = await notion<{ id: string }>(userId, "POST", "/pages", {
+    const p = await notion<{ id: string; url?: string }>(userId, "POST", "/pages", {
       parent: { type: "workspace", workspace: true },
       icon: { type: "emoji", emoji: "🤖" },
       properties: props,
       children: intro,
     });
-    return p.id;
+    return { id: p.id, url: p.url };
   } catch (err) {
     log.info("notion workspace-level page not allowed; using a shared page", { err: String(err).slice(0, 200) });
   }
@@ -176,13 +182,13 @@ async function createRootPage(userId: string): Promise<string> {
   });
   const parent = found.results[0]?.id;
   if (!parent) throw new Error("no Notion page was shared with the agent");
-  const p = await notion<{ id: string }>(userId, "POST", "/pages", {
+  const p = await notion<{ id: string; url?: string }>(userId, "POST", "/pages", {
     parent: { type: "page_id", page_id: parent },
     icon: { type: "emoji", emoji: "🤖" },
     properties: props,
     children: intro,
   });
-  return p.id;
+  return { id: p.id, url: p.url };
 }
 
 // ---- mapping ----
@@ -190,6 +196,7 @@ async function createRootPage(userId: string): Promise<string> {
 type PropType = "number" | "checkbox" | "rich_text";
 interface CollRefs {
   notion_database_id?: string;
+  notion_url?: string;
   notion_data_source_id?: string;
   /** data key → Notion property type */
   notion_props?: Record<string, PropType>;
@@ -245,7 +252,7 @@ async function ensureDatabase(userId: string, rootPageId: string, coll: Collecti
       if (!(k in props) && !(k in missing) && v !== null && v !== undefined) missing[k] = typeOf(v);
     }
   }
-  let { notion_database_id: dbId, notion_data_source_id: dsId } = refs;
+  let { notion_database_id: dbId, notion_data_source_id: dsId, notion_url: url } = refs;
   if (!dbId || !dsId) {
     const properties: Record<string, unknown> = {
       Name: { title: {} },
@@ -256,25 +263,29 @@ async function ensureDatabase(userId: string, rootPageId: string, coll: Collecti
     };
     for (const [k, t] of Object.entries(missing)) properties[propName(k)] = schemaFor(t);
     const title = coll.name.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
-    const created = await notion<{ id: string; data_sources?: Array<{ id: string }> }>(userId, "POST", "/databases", {
+    const created = await notion<{ id: string; url?: string; data_sources?: Array<{ id: string }> }>(userId, "POST", "/databases", {
       parent: { type: "page_id", page_id: rootPageId },
       title: text(title),
       ...(coll.description ? { description: text(coll.description) } : {}),
       initial_data_source: { properties },
     });
     dbId = created.id;
+    url = created.url;
     dsId =
       created.data_sources?.[0]?.id ??
       (await notion<{ data_sources: Array<{ id: string }> }>(userId, "GET", `/databases/${dbId}`)).data_sources[0]?.id;
     if (!dsId) throw new Error("notion database has no data source");
     Object.assign(props, missing);
-  } else if (Object.keys(missing).length) {
+  } else if (!url) {
+    url = (await notion<{ url?: string }>(userId, "GET", `/databases/${dbId}`)).url;
+  }
+  if (refs.notion_data_source_id && Object.keys(missing).length) {
     await notion(userId, "PATCH", `/data_sources/${dsId}`, {
       properties: Object.fromEntries(Object.entries(missing).map(([k, t]) => [propName(k), schemaFor(t)])),
     });
     Object.assign(props, missing);
   }
-  const next: CollRefs = { notion_database_id: dbId, notion_data_source_id: dsId, notion_props: props };
+  const next: CollRefs = { notion_database_id: dbId, notion_data_source_id: dsId, notion_url: url, notion_props: props };
   if (JSON.stringify(next) !== JSON.stringify(refs)) {
     await db()
       .update(collections)
@@ -325,6 +336,9 @@ async function pushEntry(userId: string, coll: Collection, refs: CollRefs, e: En
 // ---- sync ----
 
 const running = new Set<string>();
+// JS Dates have millisecond precision; Postgres keeps microseconds. Compare at
+// millisecond precision or the cursor never quite catches up (endless re-push).
+const updatedMs = sql<Date>`date_trunc('milliseconds', ${entries.updatedAt})`;
 
 /**
  * Push entries changed since the cursor (first run: the last 90 days).
@@ -337,6 +351,10 @@ export async function syncNotion(userId: string): Promise<number> {
     const data = await connData(userId);
     if (!data?.root_page_id) return 0;
     const root = String(data.root_page_id);
+    if (!data.root_url) {
+      const page = await notion<{ url?: string }>(userId, "GET", `/pages/${root}`);
+      if (page.url) await setConnData(userId, { root_url: page.url });
+    }
     // Cursor is (updated_at, id): batch upserts give many rows the same updated_at.
     let cursor = data.cursor ? new Date(String(data.cursor)) : undefined;
     let cursorId = Number(data.cursor_id ?? 0);
@@ -349,11 +367,11 @@ export async function syncNotion(userId: string): Promise<number> {
           and(
             eq(entries.userId, userId),
             cursor
-              ? or(gt(entries.updatedAt, cursor), and(eq(entries.updatedAt, cursor), gt(entries.id, cursorId)))
+              ? or(gt(updatedMs, sql`${cursor.toISOString()}::timestamptz`), and(eq(updatedMs, sql`${cursor.toISOString()}::timestamptz`), gt(entries.id, cursorId)))
               : gte(entries.occurredAt, new Date(Date.now() - BACKFILL_DAYS * 86_400_000)),
           ),
         )
-        .orderBy(asc(entries.updatedAt), asc(entries.id))
+        .orderBy(asc(updatedMs), asc(entries.id))
         .limit(BATCH);
       if (!batch.length) break;
       const colls = await db().select().from(collections).where(eq(collections.userId, userId));
