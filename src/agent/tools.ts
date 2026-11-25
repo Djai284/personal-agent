@@ -2,6 +2,10 @@ import type { BetaTool } from "@anthropic-ai/sdk/resources/beta/messages/message
 import { z } from "zod";
 import type { User } from "../db/schema.js";
 import { connectAppleHealth } from "../integrations/apple-health.js";
+import { disconnectWhoop, syncWhoop, whoopConfigured, whoopConnectLink } from "../integrations/whoop.js";
+import { db } from "../db/index.js";
+import { connections } from "../db/schema.js";
+import { and, eq } from "drizzle-orm";
 import {
   addEntry,
   deleteEntry,
@@ -485,6 +489,59 @@ const TOOLS = [
     schema: z.object({}),
     async run(_input, ctx) {
       return { ok: true, ...(await connectAppleHealth(ctx.user.id)) };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "connect_whoop",
+      description:
+        "Start connecting the user's Whoop account. Returns a link (valid 30 minutes) for them to tap and approve. Once approved, the last 30 days sync into whoop_sleep, whoop_recovery, whoop_workouts and whoop_cycles, the user gets a text, and new data keeps syncing.",
+      input_schema: { type: "object", properties: {} },
+    },
+    schema: z.object({}),
+    async run(_input, ctx) {
+      if (!whoopConfigured()) return { ok: false, error: "Whoop isn't set up on this server yet" };
+      return { ok: true, link: await whoopConnectLink(ctx.user.id) };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "sync_whoop",
+      description: "Pull the latest Whoop data now (normally automatic). days = how far back, default 3, max 90.",
+      input_schema: { type: "object", properties: { days: { type: "integer" } } },
+    },
+    schema: z.object({ days: z.number().int().min(1).max(90).default(3) }),
+    async run(input, ctx) {
+      try {
+        const counts = await syncWhoop(ctx.user.id, new Date(Date.now() - input.days * 86_400_000));
+        return { ok: true, synced: counts };
+      } catch (err) {
+        return { ok: false, error: String(err).slice(0, 200) };
+      }
+    },
+  }),
+
+  tool({
+    def: {
+      name: "disconnect_integration",
+      description:
+        "Disconnect an integration (whoop or apple_health): stops new data and forgets credentials. Data already synced stays unless the user also asks to delete it.",
+      input_schema: {
+        type: "object",
+        properties: { provider: { type: "string", enum: ["whoop", "apple_health"] } },
+        required: ["provider"],
+      },
+    },
+    schema: z.object({ provider: z.enum(["whoop", "apple_health"]) }),
+    async run(input, ctx) {
+      if (input.provider === "whoop") return (await disconnectWhoop(ctx.user.id)) ? { ok: true } : { ok: false, error: "not connected" };
+      const r = await db()
+        .delete(connections)
+        .where(and(eq(connections.userId, ctx.user.id), eq(connections.provider, "apple_health")))
+        .returning({ id: connections.id });
+      return r.length ? { ok: true } : { ok: false, error: "not connected" };
     },
   }),
 

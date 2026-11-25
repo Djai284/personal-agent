@@ -25,6 +25,11 @@ const EnvSchema = z.object({
   PUBLIC_BASE_URL: z.string().default(""),
   RAILWAY_PUBLIC_DOMAIN: z.string().default(""),
 
+  // 32 bytes base64; encrypts OAuth tokens at rest.
+  TOKEN_ENCRYPTION_KEY: z.string().default(""),
+  WHOOP_CLIENT_ID: z.string().default(""),
+  WHOOP_CLIENT_SECRET: z.string().default(""),
+
   // Shown on /privacy.
   PRIVACY_CONTACT_EMAIL: z.string().default(""),
   AGENT_PHONE_DISPLAY: z.string().default(""),

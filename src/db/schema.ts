@@ -170,6 +170,14 @@ export const connections = pgTable(
   (t) => [uniqueIndex("connections_user_provider_uq").on(t.userId, t.provider), uniqueIndex("connections_secret_uq").on(t.secret)],
 );
 
+/** Pending OAuth handshakes: the link we text the user → the provider's callback. */
+export const oauthStates = pgTable("oauth_states", {
+  state: text("state").primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  provider: text("provider").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
 /** Webhook dedupe: AgentPhone retries, a retry must not run a turn twice. */
 export const processedEvents = pgTable("processed_events", {
   id: text("id").primaryKey(),

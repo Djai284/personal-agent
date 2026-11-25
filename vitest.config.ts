@@ -10,6 +10,9 @@ export default defineConfig({
       AGENTPHONE_AGENT_ID: "test-agent",
       ANTHROPIC_API_KEY: "test",
       PUBLIC_BASE_URL: "https://agent.test",
+      TOKEN_ENCRYPTION_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
+      WHOOP_CLIENT_ID: "whoop-test",
+      WHOOP_CLIENT_SECRET: "whoop-secret",
     },
   },
 });
