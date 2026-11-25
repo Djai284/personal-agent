@@ -26,21 +26,26 @@ src/
   db/                   Drizzle schema + migrate-on-boot
   agent/                prompt, tools, Claude turn loop, scheduled-message writer
   agentphone/           webhook parsing/signature check, REST client
-  integrations/         apple-health.ts (Health Auto Export ingest)
+  integrations/         apple-health, whoop, gmail, notion, oauth (state + token helpers)
   routes/webhooks.ts    inbound messages → per-user queue → agent
-  routes/public.ts      /media/:token, /ingest/apple-health/:token
+  routes/public.ts      /media/:token, /ingest/apple-health/:token, /privacy
+  routes/integrations.ts  OAuth start/callback per provider, Whoop webhook, pollers
   schedule/             timezone math + the 1-minute scheduler
 scripts/chat.ts         local simulator (real Claude, in-memory DB)
 tests/                  time math, tools, entries/totals, Apple Health, tenant isolation
 ```
 
-## Integrations that need credentials
+## Integrations
 
-| Integration | What's needed |
-|---|---|
-| Whoop | A developer app at developer.whoop.com (client id/secret, redirect URI `https://<domain>/oauth/whoop/callback`) |
-| Plaid | Plaid account keys (sandbox first; production access for real banks) |
-| Notion | A public Notion integration (OAuth client id/secret), or an internal token for a single user |
+| Integration | Status | How users connect | Where data goes |
+|---|---|---|---|
+| Apple Health | ✓ | "connect my Apple Health" → private upload URL for Health Auto Export | `health_metrics`, `workouts` |
+| Whoop | ✓ | "connect my Whoop" → OAuth link | `whoop_sleep`, `whoop_recovery`, `whoop_workouts`, `whoop_cycles` (webhooks + hourly) |
+| Gmail (read-only) | ✓ | "connect my Gmail" → OAuth link; repeat for more inboxes | not stored; searched on demand (`search_email`, `read_email`) |
+| Notion | ✓ | "connect my Notion" → OAuth link | mirror: "Personal Agent" page, one database per collection, synced every 2 min |
+| Plaid | needs keys | | |
+
+OAuth tokens are AES-256-GCM encrypted (`TOKEN_ENCRYPTION_KEY`) and refreshed under a row lock. Client ids/secrets: `WHOOP_*`, `GOOGLE_*`, `NOTION_*` env vars.
 
 ## Develop
 

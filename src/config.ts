@@ -29,6 +29,10 @@ const EnvSchema = z.object({
   TOKEN_ENCRYPTION_KEY: z.string().default(""),
   WHOOP_CLIENT_ID: z.string().default(""),
   WHOOP_CLIENT_SECRET: z.string().default(""),
+  GOOGLE_CLIENT_ID: z.string().default(""),
+  GOOGLE_CLIENT_SECRET: z.string().default(""),
+  NOTION_CLIENT_ID: z.string().default(""),
+  NOTION_CLIENT_SECRET: z.string().default(""),
 
   // Shown on /privacy.
   PRIVACY_CONTACT_EMAIL: z.string().default(""),

@@ -11,6 +11,8 @@ import {
   whoopAuthorizeUrl,
   whoopUserIds,
 } from "../integrations/whoop.js";
+import { completeGmailConnect, gmailAuthorizeUrl } from "../integrations/gmail.js";
+import { completeNotionConnect, notionAuthorizeUrl, notionUserIds, syncNotion } from "../integrations/notion.js";
 import { log } from "../log.js";
 import { enqueue } from "../queue.js";
 import { claimEvent, getUser } from "../users.js";
@@ -107,4 +109,99 @@ export function startWhoopPoller(): void {
     }
   };
   setInterval(() => void run(), 60 * 60_000);
+}
+
+// ---------------- Gmail ----------------
+
+integrationRoutes.get("/oauth/google/start", async (c) => {
+  const state = c.req.query("state") ?? "";
+  if (!dbReady() || !(await peekState(state, "gmail"))) {
+    return c.html(page("Link expired", "Ask your agent to connect Gmail again for a fresh link."), 400);
+  }
+  return c.redirect(gmailAuthorizeUrl(state));
+});
+
+integrationRoutes.get("/oauth/google/callback", async (c) => {
+  const { code, state, error } = c.req.query();
+  if (error) return c.html(page("Gmail not connected", "No problem. You can try again any time by asking your agent."));
+  const userId = state ? await consumeState(state, "gmail") : undefined;
+  if (!userId || !code) return c.html(page("Link expired", "Ask your agent to connect Gmail again for a fresh link."), 400);
+  let email: string;
+  try {
+    email = await completeGmailConnect(userId, code);
+  } catch (err) {
+    log.error("gmail connect failed", { err: String(err).slice(0, 300) });
+    return c.html(page("Something went wrong", "Gmail didn't finish connecting. Ask your agent for a new link and try again."), 500);
+  }
+  void (async () => {
+    const user = await getUser(userId);
+    if (user) {
+      await sendText(
+        user.phone,
+        `${email} is connected (read-only). I'll look for action items in it for your briefs, and you can ask me about your email anytime.`,
+      );
+    }
+  })();
+  return c.html(page("Gmail connected ✓", `${email} is linked. You can close this page.`));
+});
+
+// ---------------- Notion ----------------
+
+function queueNotion(userId: string, after?: (pushed: number) => Promise<void>) {
+  void (async () => {
+    try {
+      const pushed = await syncNotion(userId);
+      if (pushed) log.info("notion sync", { pushed });
+      await after?.(pushed);
+    } catch (err) {
+      log.warn("notion sync failed", { err: String(err).slice(0, 300) });
+    }
+  })();
+}
+
+integrationRoutes.get("/oauth/notion/start", async (c) => {
+  const state = c.req.query("state") ?? "";
+  if (!dbReady() || !(await peekState(state, "notion"))) {
+    return c.html(page("Link expired", "Ask your agent to connect Notion again for a fresh link."), 400);
+  }
+  return c.redirect(notionAuthorizeUrl(state));
+});
+
+integrationRoutes.get("/oauth/notion/callback", async (c) => {
+  const { code, state, error } = c.req.query();
+  if (error) return c.html(page("Notion not connected", "No problem. You can try again any time by asking your agent."));
+  const userId = state ? await consumeState(state, "notion") : undefined;
+  if (!userId || !code) return c.html(page("Link expired", "Ask your agent to connect Notion again for a fresh link."), 400);
+  try {
+    await completeNotionConnect(userId, code);
+  } catch (err) {
+    log.error("notion connect failed", { err: String(err).slice(0, 300) });
+    return c.html(
+      page("Something went wrong", "Notion didn't finish connecting. If you chose specific pages, share at least one, then ask your agent for a new link."),
+      500,
+    );
+  }
+  queueNotion(userId, async (pushed) => {
+    const user = await getUser(userId);
+    if (user) {
+      await sendText(
+        user.phone,
+        `Notion is connected. I made a "Personal Agent" page with a database for each thing you track${pushed ? ` and copied over ${pushed} entries` : ""}. New entries will show up there automatically.`,
+      );
+    }
+  });
+  return c.html(page("Notion connected ✓", "You can close this page. Look for the “Personal Agent” page in your Notion."));
+});
+
+/** Push changes to Notion every couple of minutes. */
+export function startNotionPoller(): void {
+  setInterval(() => {
+    void (async () => {
+      try {
+        for (const userId of await notionUserIds()) queueNotion(userId);
+      } catch (err) {
+        log.warn("notion poll failed", { err: String(err).slice(0, 200) });
+      }
+    })();
+  }, 2 * 60_000);
 }

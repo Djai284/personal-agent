@@ -107,6 +107,8 @@ export const collections = pgTable(
     fields: jsonb("fields").$type<Record<string, string>>().notNull().default(sql`'{}'::jsonb`),
     settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
     archived: boolean("archived").notNull().default(false),
+    // Integration bookkeeping (e.g. the Notion database for this collection). Never shown to Claude.
+    refs: jsonb("refs").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [uniqueIndex("collections_user_name_uq").on(t.userId, t.name)],
@@ -128,11 +130,14 @@ export const entries = pgTable(
     // chat | apple_health | whoop | plaid | …
     source: text("source").notNull().default("chat"),
     externalId: text("external_id"),
+    // Integration bookkeeping (e.g. the Notion page mirroring this entry). Never shown to Claude.
+    refs: jsonb("refs").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     index("entries_user_coll_time_idx").on(t.userId, t.collectionId, t.occurredAt),
+    index("entries_user_updated_idx").on(t.userId, t.updatedAt),
     uniqueIndex("entries_external_uq").on(t.userId, t.source, t.externalId),
   ],
 );

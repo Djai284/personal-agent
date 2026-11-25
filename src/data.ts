@@ -142,12 +142,13 @@ export async function updateEntry(userId: string, id: number, patch: EntryPatch)
   return r;
 }
 
-export async function deleteEntry(userId: string, id: number): Promise<boolean> {
+/** Deletes the entry; returns its integration refs (so mirrors can be cleaned up), or undefined if not found. */
+export async function deleteEntry(userId: string, id: number): Promise<Record<string, unknown> | undefined> {
   const r = await db()
     .delete(entries)
     .where(and(eq(entries.userId, userId), eq(entries.id, id)))
-    .returning({ id: entries.id });
-  return r.length > 0;
+    .returning({ refs: entries.refs });
+  return r[0]?.refs;
 }
 
 export interface EntryQuery {

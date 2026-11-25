@@ -1,7 +1,8 @@
 import { randomInt } from "node:crypto";
 import { and, eq, gt, lt } from "drizzle-orm";
 import { db } from "../db/index.js";
-import { oauthStates } from "../db/schema.js";
+import { connections, oauthStates } from "../db/schema.js";
+import { decryptJson, encryptJson } from "../crypto.js";
 
 const ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 const TTL_MS = 30 * 60_000;
@@ -34,4 +35,52 @@ export async function consumeState(state: string, provider: string): Promise<str
     .where(and(eq(oauthStates.state, state), eq(oauthStates.provider, provider), gt(oauthStates.expiresAt, new Date())))
     .returning({ userId: oauthStates.userId });
   return r[0]?.userId;
+}
+
+export interface StoredTokens {
+  access_token: string;
+  refresh_token?: string | undefined;
+  /** epoch ms; absent = doesn't expire on a schedule (refresh on 401). */
+  expires_at?: number | undefined;
+}
+
+/**
+ * A usable access token for one connection row, refreshing when it expires
+ * within 5 minutes (or when `force`, e.g. after a 401). The row is locked
+ * while refreshing, since providers rotate refresh tokens.
+ */
+export async function accessTokenFor(
+  userId: string,
+  provider: string,
+  refresh: (t: StoredTokens) => Promise<StoredTokens>,
+  force = false,
+): Promise<string> {
+  return db().transaction(async (tx) => {
+    const [c] = await tx
+      .select()
+      .from(connections)
+      .where(and(eq(connections.userId, userId), eq(connections.provider, provider)))
+      .for("update");
+    if (!c) throw new Error(`${provider} not connected`);
+    const t = decryptJson<StoredTokens>(c.secret);
+    const fresh = !t.expires_at || t.expires_at - Date.now() > 5 * 60_000;
+    if (fresh && !force) return t.access_token;
+    if (!t.refresh_token) throw new Error(`${provider}: no refresh token; reconnect needed`);
+    const next = await refresh(t);
+    // Some providers (Google) don't return a new refresh token on refresh: keep the old one.
+    const merged: StoredTokens = { ...next, refresh_token: next.refresh_token ?? t.refresh_token };
+    await tx.update(connections).set({ secret: encryptJson(merged) }).where(eq(connections.id, c.id));
+    return merged.access_token;
+  });
+}
+
+/** Insert or replace a user's connection for `provider`. */
+export async function saveConnection(userId: string, provider: string, tokens: StoredTokens, data: Record<string, unknown>) {
+  await db()
+    .insert(connections)
+    .values({ userId, provider, secret: encryptJson(tokens), data })
+    .onConflictDoUpdate({
+      target: [connections.userId, connections.provider],
+      set: { secret: encryptJson(tokens), data, lastSyncAt: null },
+    });
 }

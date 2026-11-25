@@ -193,7 +193,7 @@ export async function composeScheduled(user: User, schedule: Schedule): Promise<
     `<scheduled_run id="${schedule.id}" kind="${schedule.kind}" label="${schedule.label}" channel="${schedule.channel}">\n` +
     `It's time for this schedule. Write exactly the message to deliver now${schedule.channel === "call" ? " (it will be spoken on a phone call, so no lists or symbols)" : ""}.\n` +
     `Follow the schedule's instructions and every global or schedule:${schedule.id} instruction in the profile.\n` +
-    `Look up whatever of their data is relevant (find_entries, summarize_entries), e.g. yesterday's or today's intake against targets, recent workouts, synced health metrics. ` +
+    `Look up whatever of their data is relevant (find_entries, summarize_entries, and search_email if they have Gmail linked), e.g. sleep and recovery, yesterday's or today's intake against targets, recent workouts, and email action items. ` +
     `Only state facts you looked up; leave out anything that has no data rather than mentioning it, unless the user asked to be reminded about it.\n` +
     (schedule.instructions ? `Schedule instructions: ${schedule.instructions}\n` : "") +
     `Your final reply is sent verbatim, so output only the message.\n</scheduled_run>`;

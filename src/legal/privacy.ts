@@ -39,6 +39,8 @@ export function privacyHtml(opts: { contactEmail: string; agentNumber: string })
     <ul>
       <li><b>Whoop</b>: your profile, body measurements, recovery, sleep, cycles (strain) and workouts, read through Whoop's API with the permissions you approve.</li>
       <li><b>Apple Health</b>: the health metrics and workouts that you choose to export from your iPhone to your private upload link.</li>
+      <li><b>Gmail</b> (read-only): the agent searches and reads your email <em>when it needs to</em>, for example to find action items for your briefings or to answer your questions. Email isn't copied into our database. Only what the agent quotes back to you in a reply becomes part of your conversation history.</li>
+      <li><b>Notion</b>: the agent <em>writes</em> the things you track into a "Personal Agent" page and databases in your workspace, and only touches the pages you share with it.</li>
     </ul>
   </li>
   <li><b>Basic technical logs</b>, such as timestamps, which features ran, and errors. We use them to keep the service running. Logs identify you only by the last four digits of your phone number, and don't contain message content.</li>
@@ -50,7 +52,8 @@ export function privacyHtml(opts: { contactEmail: string; agentNumber: string })
   <li>To send the briefings, reminders and calls that you set up.</li>
   <li>To keep the service secure and working.</li>
 </ul>
-<p>We do <b>not</b> sell your data, use it for advertising, share it with data brokers, or use it to train AI models. Data from Whoop and other connected services is used only to provide features to you.</p>
+<p>We do <b>not</b> sell your data, use it for advertising, share it with data brokers, or use it to train AI models. Data from Whoop, Google and other connected services is used only to provide features to you.</p>
+<p>Our use of information received from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements. Gmail data is never used for advertising, never transferred to others except as needed to provide the features you use, and never read by humans unless you ask us to for support, it's needed for security, or the law requires it.</p>
 
 <h2>Who processes it</h2>
 <p>To run the service, your data is processed by these providers, each under its own terms and privacy policy:</p>
@@ -59,7 +62,8 @@ export function privacyHtml(opts: { contactEmail: string; agentNumber: string })
   <tr><td>AgentPhone</td><td>Phone number, sending and receiving texts and calls</td></tr>
   <tr><td>Anthropic (Claude)</td><td>The AI model that reads your messages and relevant data to respond. Anthropic does not train models on data sent through its commercial API.</td></tr>
   <tr><td>Railway</td><td>Hosting and database</td></tr>
-  <tr><td>Whoop, Apple Health export apps</td><td>Only if you connect them, as the source of your data</td></tr>
+  <tr><td>Whoop, Google (Gmail), Apple Health export apps</td><td>Only if you connect them, as the source of your data</td></tr>
+  <tr><td>Notion</td><td>Only if you connect it, as the place your tracked data is copied for viewing</td></tr>
 </table>
 <p>We don't share your data with anyone else except when the law requires it.</p>
 
@@ -76,7 +80,7 @@ export function privacyHtml(opts: { contactEmail: string; agentNumber: string })
   <li>Your data is kept until you delete it.</li>
   <li>You can ask the agent to delete any individual entry, setting, instruction or schedule at any time.</li>
   <li>Text <b>"delete all my data"</b> to permanently delete your account and everything in it. This includes your profile, history, entries, photos and connections. The agent will ask you to confirm first.</li>
-  <li>Disconnecting a service stops new data from it. You can also revoke access from that service directly, for example in the Whoop app.</li>
+  <li>Disconnecting a service stops new data from it and deletes our stored access to it. You can also revoke access from that service directly, for example in the Whoop app, your Google Account permissions, or Notion's connections settings. Pages already written to your Notion stay there until you delete them.</li>
   <li>Copies of the text messages themselves may also be kept by AgentPhone and your mobile carrier under their own policies.</li>
 </ul>
 

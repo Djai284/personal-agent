@@ -4,7 +4,7 @@ import { getConfig } from "./config.js";
 import { closeDb, dbReady, initDb } from "./db/index.js";
 import { log } from "./log.js";
 import { drain, pending } from "./queue.js";
-import { integrationRoutes, startWhoopPoller } from "./routes/integrations.js";
+import { integrationRoutes, startNotionPoller, startWhoopPoller } from "./routes/integrations.js";
 import { publicRoutes } from "./routes/public.js";
 import { webhooks } from "./routes/webhooks.js";
 import { startScheduler, stopScheduler } from "./schedule/scheduler.js";
@@ -30,6 +30,7 @@ try {
   await syncAdmins(cfg.ADMIN_PHONES);
   startScheduler();
   startWhoopPoller();
+  startNotionPoller();
 } catch (err) {
   log.error("database init failed", { err: err instanceof Error ? err.stack : String(err) });
   process.exit(1);

@@ -13,6 +13,11 @@ export default defineConfig({
       TOKEN_ENCRYPTION_KEY: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY=",
       WHOOP_CLIENT_ID: "whoop-test",
       WHOOP_CLIENT_SECRET: "whoop-secret",
+      GOOGLE_CLIENT_ID: "g-id",
+      GOOGLE_CLIENT_SECRET: "g-secret",
+      NOTION_CLIENT_ID: "n-id",
+      NOTION_CLIENT_SECRET: "n-secret",
+      NOTION_MIN_GAP_MS: "0",
     },
   },
 });
