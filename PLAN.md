@@ -71,7 +71,7 @@ The agent gets tools like `update_schedule`, `set_setting`, and `get_settings`. 
 - "Call me for my morning brief instead" → sets `channel = call`.
 - "Stop the water reminders on weekends" → sets `days = Mon–Fri`.
 
-**Defaults for new users:** morning brief at 07:00 and night report at 19:00, both by **text**, in the timezone the user gives at onboarding.
+**No defaults for new users.** Nobody gets automatic messages until they ask for them. Briefings, reminders and their times, days, channel and content are all created by the user through the agent's schedule tools.
 
 **Scheduler.** It ticks once a minute and runs schedules where `next_run_at <= now`. It claims each one with `SELECT … FOR UPDATE SKIP LOCKED`, so a deploy or a second instance never double-sends. Then it sets the next run. DST is handled because times are stored in local time and converted with the user's IANA zone.
 
@@ -80,7 +80,7 @@ The agent gets tools like `update_schedule`, `set_setting`, and `get_settings`. 
 On their first text, the agent:
 
 1. Introduces itself and asks for their name and timezone.
-2. Turns on the default briefings (07:00 / 19:00, text) and says that anything can be changed by asking.
+2. Says that they can set up briefings or reminders, and change anything else, just by asking. Nothing is scheduled until they do.
 3. Briefly says what it *can* connect to, but doesn't push. When the user asks for an integration, the agent sends a signed, expiring setup link.
 
 **Goals are asked for when they're needed, not upfront.** When a user says "help me track my fitness", the agent asks their goal (cut, bulk, maintain), current weight, and calorie and protein targets. It can offer to suggest targets from their weight and goal. The answers are saved as settings and can be changed any time ("bump my protein to 180").
@@ -111,9 +111,9 @@ Built-in modules: `meals`, `lifts`, `water`, `possessions`, `purchases`, `financ
 
 **Meal logging.** The user sends a photo or a description. Claude vision identifies the items and asks about portions it can't tell ("about how many oz of chicken?"). It estimates calories and protein, grounded in USDA FoodData Central. It saves the meal, then replies with the totals and progress against *that user's* targets, if they've set any.
 
-**Morning brief (default 07:00, text).** Whoop sleep and recovery, action items from their personal Gmail inboxes, their morning routine checklist, and a breakfast nudge based on protein so far.
+**Example: morning brief (user-created).** Whoop sleep and recovery, action items from their personal Gmail inboxes, their morning routine checklist, and a breakfast nudge based on protein so far.
 
-**Night report (default 19:00, text).** Health vitals (strain, steps, calories and protein vs. target), financial vitals (today's spend, notable transactions, balances, budget pace), open action items (what's done and what's still pending), and their night routine. *Your original separate 7 PM action-item rundown is merged into this report, since both now run at 7 PM.*
+**Example: night report (user-created).** Health vitals (strain, steps, calories and protein vs. target), financial vitals (today's spend, notable transactions, balances, budget pace), open action items (what's done and what's still pending), and their night routine. *Your original separate 7 PM action-item rundown is merged into this report, since both now run at 7 PM.*
 
 **Reminders (e.g. water).** These are just `reminder` schedules the user creates in their own words, like "remind me to drink water every 2 hours from 9 to 9, skip it if I've logged some recently". The frequency, hours, and skip rules come from what they asked for.
 

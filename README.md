@@ -7,7 +7,7 @@ See [PLAN.md](./PLAN.md) for the architecture, phases, and roadmap.
 ## What works now
 
 - **Chat by text** (Claude `claude-opus-5-5` with 15 tools). Anyone can text the number (`OPEN_SIGNUPS`, default on). Admins come only from `ADMIN_PHONES`.
-- **Onboarding.** New users are asked their name and timezone, then get default briefs: 07:00 morning and 19:00 night, by text.
+- **Onboarding.** New users are asked their name, and their timezone is inferred from their number. Nothing is scheduled by default: users set up whatever briefings or reminders they want by asking.
 - **Everything is configurable by text.** Settings, standing instructions, and schedules (text or call, any time or days, the user's own wording).
 - **Track anything** with *collections* of free-form JSON *entries*. Meals (photo or description, with calorie/macro estimates and clarifying questions), lifts, inventory, purchases, or anything new, with no code needed. Supports text search, and totals per local day, week, or month.
 - **Photos.** iPhone HEIC/JPEG photos are converted, stored, and shown to Claude, and can be attached to entries.

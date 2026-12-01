@@ -20,7 +20,6 @@ import {
 import { formatLocal, isValidLocalTime, isValidTimezone, parseUserTime } from "../schedule/time.js";
 import {
   addInstruction,
-  createDefaultSchedules,
   createSchedule,
   deleteSchedule,
   deleteSetting,
@@ -55,7 +54,6 @@ function tool<S extends z.ZodType>(t: ToolDef<S>): ToolDef<S> {
 const Days = z.array(z.number().int().min(0).max(6)).min(1).max(7);
 const LocalTime = z.string().refine(isValidLocalTime, "use 24h HH:MM, e.g. 07:00");
 const Channel = z.enum(["text", "call"]);
-const SCHEDULE_KINDS = ["morning_brief", "night_report", "reminder", "custom"] as const;
 
 const DAYS_SCHEMA = {
   type: "array",
@@ -75,7 +73,7 @@ const TOOLS = [
     def: {
       name: "update_profile",
       description:
-        "Save the user's name and/or IANA timezone (e.g. America/New_York for Eastern). Setting the timezone the first time finishes onboarding and turns on the default briefs (07:00 morning, 19:00 night, by text). Changing it later keeps every schedule at the same local time.",
+        "Save the user's name and/or IANA timezone (e.g. America/New_York for Eastern). Setting the timezone the first time finishes onboarding. Changing it later keeps every schedule at the same local time.",
       input_schema: {
         type: "object",
         properties: {
@@ -95,12 +93,9 @@ const TOOLS = [
         ...(input.timezone ? { timezone: input.timezone } : {}),
         ...(firstTimezone && !ctx.user.onboardedAt ? { onboardedAt: new Date() } : {}),
       });
-      if (input.timezone) {
-        if (firstTimezone) await createDefaultSchedules(ctx.user.id, input.timezone);
-        else await rescheduleAll(ctx.user.id, input.timezone);
-      }
+      if (input.timezone && !firstTimezone) await rescheduleAll(ctx.user.id, input.timezone);
       ctx.user = (await getUser(ctx.user.id)) ?? ctx.user;
-      return { ok: true, defaults_created: firstTimezone };
+      return { ok: true };
     },
   }),
 
@@ -184,7 +179,7 @@ const TOOLS = [
       input_schema: {
         type: "object",
         properties: {
-          kind: { type: "string", enum: [...SCHEDULE_KINDS] },
+          kind: { type: "string", description: "short snake_case tag for what it is, e.g. brief, reminder, check_in" },
           label: { type: "string", description: "short name, e.g. 'Water reminder'" },
           local_time: { type: "string", description: "24h HH:MM in the user's timezone" },
           days: DAYS_SCHEMA,
@@ -195,7 +190,7 @@ const TOOLS = [
       },
     },
     schema: z.object({
-      kind: z.enum(SCHEDULE_KINDS),
+      kind: z.string().trim().regex(/^[a-z][a-z0-9_]{0,39}$/, "short snake_case tag, e.g. reminder"),
       label: z.string().trim().min(1).max(80),
       local_time: LocalTime,
       days: Days.optional(),
