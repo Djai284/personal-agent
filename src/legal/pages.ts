@@ -46,7 +46,7 @@ ${num ? `<p class="num"><a href="${sms}">${num}</a></p><p class="muted">Text it 
 <div class="grid">
   <div class="card"><b>Track anything</b>Meals from a photo (with calorie and protein estimates), lifts, the things you own, purchases, or anything else you want to keep track of.</div>
   <div class="card"><b>Ask about yourself</b>"How much protein today?" "What did I bench last week?" "Do I own an HDMI cable?"</div>
-  <div class="card"><b>Briefings on your schedule</b>Morning and evening check-ins by text or call, with sleep, recovery, intake and email action items. Change anything just by asking.</div>
+  <div class="card"><b>Briefings on your schedule</b>Briefings and reminders by text or call, at the times you choose, with sleep, recovery, intake and email action items. Change anything just by asking.</div>
   <div class="card"><b>Connect what you use</b>Whoop, Apple Health, Gmail (read-only) and Notion, all optional. Your Notion becomes a live view of everything it tracks.</div>
 </div>
 

@@ -160,30 +160,6 @@ export async function rescheduleAll(userId: string, tz: string): Promise<void> {
   }
 }
 
-/** Default briefs for a newly onboarded user: 07:00 and 19:00 by text. */
-export async function createDefaultSchedules(userId: string, tz: string): Promise<void> {
-  if ((await listSchedules(userId)).length) return;
-  const every = [0, 1, 2, 3, 4, 5, 6];
-  await createSchedule(userId, tz, {
-    kind: "morning_brief",
-    label: "Morning brief",
-    localTime: "07:00",
-    days: every,
-    channel: "text",
-    instructions: "",
-    enabled: true,
-  });
-  await createSchedule(userId, tz, {
-    kind: "night_report",
-    label: "Night report",
-    localTime: "19:00",
-    days: every,
-    channel: "text",
-    instructions: "",
-    enabled: true,
-  });
-}
-
 // ---- webhook dedupe ----
 
 /** True the first time an id is seen. */

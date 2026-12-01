@@ -8,15 +8,11 @@ beforeAll(async () => {
 });
 
 describe("tools", () => {
-  it("first timezone onboards the user with default 07:00/19:00 text briefs", async () => {
+  it("first timezone onboards the user without creating any schedules", async () => {
     const u = await createUser("+15550000001", true);
     const r = await runTool("update_profile", { name: "Ann", timezone: "America/New_York" }, { user: u });
-    expect(r).toMatchObject({ ok: true, defaults_created: true });
-    const s = await listSchedules(u.id);
-    expect(s.map((x) => [x.kind, x.localTime, x.channel])).toEqual([
-      ["morning_brief", "07:00", "text"],
-      ["night_report", "19:00", "text"],
-    ]);
+    expect(r).toMatchObject({ ok: true });
+    expect(await listSchedules(u.id)).toEqual([]);
     expect((await getUser(u.id))?.onboardedAt).toBeTruthy();
   });
 
@@ -24,6 +20,8 @@ describe("tools", () => {
     const u = await createUser("+15550000002", false);
     expect((await runTool("update_profile", { timezone: "EST-ish" }, { user: u })).ok).toBe(false);
     expect((await runTool("create_schedule", { kind: "reminder", label: "x", local_time: "07:00" }, { user: u })).ok).toBe(false); // no timezone yet
+    await runTool("update_profile", { timezone: "America/New_York" }, { user: u });
+    expect((await runTool("create_schedule", { kind: "Not A Tag!", label: "x", local_time: "07:00" }, { user: u })).ok).toBe(false);
   });
 
   it("one user can't touch another user's rows", async () => {
@@ -31,6 +29,7 @@ describe("tools", () => {
     const b = await createUser("+15550000004", false);
     await runTool("update_profile", { timezone: "America/New_York" }, { user: a });
     await runTool("update_profile", { timezone: "America/Chicago" }, { user: b });
+    await runTool("create_schedule", { kind: "brief", label: "Morning", local_time: "07:00" }, { user: a });
     const [aSched] = await listSchedules(a.id);
     const ins = await runTool("add_instruction", { text: "keep it short" }, { user: a });
     await runTool("set_setting", { key: "protein_target_g", value: 160 }, { user: a });
@@ -48,6 +47,7 @@ describe("tools", () => {
   it("changing timezone keeps local times", async () => {
     const u = await createUser("+15550000005", false);
     await runTool("update_profile", { timezone: "America/New_York" }, { user: u });
+    await runTool("create_schedule", { kind: "brief", label: "Morning", local_time: "07:00" }, { user: u });
     const before = (await listSchedules(u.id))[0]!.nextRunAt!;
     await runTool("update_profile", { timezone: "America/Los_Angeles" }, { user: (await getUser(u.id))! });
     const after = (await listSchedules(u.id))[0]!;

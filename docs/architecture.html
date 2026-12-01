@@ -265,7 +265,7 @@
 <table>
   <thead><tr><th>Tool</th><th>What the user says</th><th>Writes</th><th>Guardrails</th></tr></thead>
   <tbody>
-    <tr><td><code>update_profile</code></td><td>"I'm Jai, on Eastern"</td><td>users.name, timezone</td><td>IANA zone check. The first timezone creates the default 07:00/19:00 text briefs. Later changes recompute every schedule.</td></tr>
+    <tr><td><code>update_profile</code></td><td>"I'm Jai, on Eastern"</td><td>users.name, timezone</td><td>IANA zone check. The first timezone finishes onboarding (no schedules are created). Later changes recompute every schedule.</td></tr>
     <tr><td><code>set_setting</code></td><td>"My protein target is 160g"</td><td>user_settings</td><td>snake_case key; any JSON value</td></tr>
     <tr><td><code>delete_setting</code></td><td>"Forget my calorie target"</td><td>user_settings</td><td>scoped delete</td></tr>
     <tr><td><code>add_instruction</code></td><td>"Keep briefs to 3 bullets"</td><td>user_instructions</td><td>scope ∈ global · schedule:&lt;id&gt; · module:&lt;x&gt; · integration:&lt;x&gt;</td></tr>
