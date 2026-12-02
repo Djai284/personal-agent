@@ -1,6 +1,6 @@
 import { and, eq, isNotNull, lte } from "drizzle-orm";
 import { placeCall, redact, sendText } from "../agentphone/client.js";
-import { composeScheduled, recordScheduled } from "../agent/run.js";
+import { composeScheduled, isSkip, recordScheduled } from "../agent/run.js";
 import { db } from "../db/index.js";
 import { type Schedule, schedules, users } from "../db/schema.js";
 import { log } from "../log.js";
@@ -49,6 +49,10 @@ async function runSchedule(schedule: Schedule): Promise<void> {
   const message = await composeScheduled(user, schedule);
   if (!message) {
     log.warn("scheduled run produced nothing", { schedule: schedule.id });
+    return;
+  }
+  if (isSkip(message)) {
+    log.info("scheduled run skipped (condition not met)", { schedule: schedule.id });
     return;
   }
   if (schedule.channel === "call") {

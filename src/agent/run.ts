@@ -12,6 +12,7 @@ import { listCollections, listConnections } from "../data.js";
 import type { Schedule, User } from "../db/schema.js";
 import { log } from "../log.js";
 import { getSettings, getUser, listInstructions, listSchedules, updateUser } from "../users.js";
+import { formatLocal } from "../schedule/time.js";
 import { renderProfile, SYSTEM_PROMPT } from "./prompt.js";
 import { readOnlyToolDefs, runTool, toolDefs, type ToolContext } from "./tools.js";
 
@@ -127,6 +128,7 @@ export interface Inbound {
 
 /** One inbound message, end to end. Never throws. */
 export async function handleInbound(user: User, msg: Inbound): Promise<void> {
+  const receivedAt = new Date();
   const typing = setInterval(() => void showTyping(msg.conversationId ?? user.conversationId), 4_000);
   void showTyping(msg.conversationId ?? user.conversationId);
   try {
@@ -150,6 +152,7 @@ export async function handleInbound(user: User, msg: Inbound): Promise<void> {
     // If they just deleted their account, there's nothing left to save.
     if (await getUser(user.id)) await updateUser(user.id, {
       history,
+      lastInboundAt: receivedAt,
       ...(msg.channel ? { lastChannel: msg.channel } : {}),
       ...(msg.conversationId ? { conversationId: msg.conversationId } : {}),
     });
@@ -188,15 +191,26 @@ function plainTurns(h: BetaMessageParam[]): BetaMessageParam[] {
  * instructions for it. It can look up their data (read-only tools) but can't
  * change anything.
  */
+/** What a scheduled run outputs to send nothing this time. */
+export const SKIP = "SKIP";
+
+export function isSkip(message: string): boolean {
+  return message.trim().replace(/[.!"'`]/g, "").toUpperCase() === SKIP;
+}
+
 export async function composeScheduled(user: User, schedule: Schedule): Promise<string> {
+  const tz = user.timezone ?? "UTC";
+  const when = (d: Date | null | undefined) => (d ? formatLocal(d, tz) : "never");
   const task =
     `<scheduled_run id="${schedule.id}" kind="${schedule.kind}" label="${schedule.label}" channel="${schedule.channel}">\n` +
+    `Their last message to you: ${when(user.lastInboundAt)}. This schedule last ran: ${when(schedule.lastRunAt)}.\n` +
     `It's time for this schedule. Write exactly the message to deliver now${schedule.channel === "call" ? " (it will be spoken on a phone call, so no lists or symbols)" : ""}.\n` +
     `Follow the schedule's instructions and every global or schedule:${schedule.id} instruction in the profile.\n` +
     `Look up whatever of their data fits this schedule's label and instructions (find_entries, summarize_entries, search_email if they have Gmail linked, and web_search for things like weather or news when the schedule calls for it). ` +
     `Only state facts you looked up; leave out anything that has no data rather than mentioning it, unless the user asked to be reminded about it.\n` +
     (schedule.instructions ? `Schedule instructions: ${schedule.instructions}\n` : "") +
-    `Your final reply is sent verbatim, so output only the message.\n</scheduled_run>`;
+    `If the instructions make this ${schedule.channel === "call" ? "call" : "message"} conditional (e.g. "only if I haven't replied", "only if I haven't logged lunch", "only if there's something new") and the condition isn't met, or there is nothing they asked this schedule to tell them, output exactly ${SKIP} and nothing will be sent.\n` +
+    `Otherwise your final reply is sent verbatim, so output only the message.\n</scheduled_run>`;
   const history: BetaMessageParam[] = [
     ...plainTurns(trimHistory(user.history ?? []).slice(-20)),
     { role: "user", content: `${await profileFor(user)}\n\n${task}` },
@@ -209,7 +223,8 @@ export async function recordScheduled(userId: string, schedule: Schedule, delive
   const user = await getUser(userId);
   if (!user) return;
   const history = [...(user.history ?? [])];
-  history.push({ role: "user", content: `[automated: "${schedule.label}" ran by ${schedule.channel}]` });
+  const at = user.timezone ? formatLocal(new Date(), user.timezone) : new Date().toISOString();
+  history.push({ role: "user", content: `[automated: "${schedule.label}" ran by ${schedule.channel} at ${at}]` });
   history.push({ role: "assistant", content: delivered });
   await updateUser(userId, { history });
 }

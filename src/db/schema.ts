@@ -31,6 +31,8 @@ export const users = pgTable("users", {
   history: jsonb("history").$type<BetaMessageParam[]>().notNull().default(sql`'[]'::jsonb`),
   lastChannel: text("last_channel"),
   conversationId: text("conversation_id"),
+  // When they last texted us, so scheduled runs can check "if I haven't replied".
+  lastInboundAt: timestamp("last_inbound_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   onboardedAt: timestamp("onboarded_at", { withTimezone: true }),
 });

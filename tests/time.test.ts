@@ -55,3 +55,12 @@ describe("one-off schedules", () => {
     expect(isValidLocalDate("2026-12-2")).toBe(false);
   });
 });
+
+describe("scheduled-run skip marker", async () => {
+  const { isSkip } = await import("../src/agent/run.js");
+  it("recognizes SKIP with stray punctuation, nothing else", () => {
+    expect(isSkip("SKIP")).toBe(true);
+    expect(isSkip(" skip.\n")).toBe(true);
+    expect(isSkip("Skip breakfast? Not today: here's your brief")).toBe(false);
+  });
+});

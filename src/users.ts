@@ -40,7 +40,7 @@ export async function createUser(phone: string, isAdmin: boolean): Promise<User>
 
 export async function updateUser(
   userId: string,
-  patch: Partial<Pick<User, "name" | "timezone" | "history" | "lastChannel" | "conversationId" | "onboardedAt" | "isAdmin">>,
+  patch: Partial<Pick<User, "name" | "timezone" | "history" | "lastChannel" | "conversationId" | "onboardedAt" | "isAdmin" | "lastInboundAt">>,
 ): Promise<void> {
   await db().update(users).set(patch).where(eq(users.id, userId));
 }
