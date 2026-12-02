@@ -15,6 +15,9 @@ const EnvSchema = z.object({
   AGENTPHONE_BASE_URL: z.url().default("https://api.agentphone.ai"),
   // The agent whose number users text. Outbound texts and calls go from it.
   AGENTPHONE_AGENT_ID: z.string().min(1),
+  // The line texts are sent from when the agent has more than one number.
+  // Unset: AgentPhone picks one of the agent's numbers.
+  AGENTPHONE_NUMBER_ID: z.string().default(""),
   AGENTPHONE_WEBHOOK_SECRET: z.string().default(""),
 
   ANTHROPIC_API_KEY: z.string().min(1),

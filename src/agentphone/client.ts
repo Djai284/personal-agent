@@ -26,7 +26,13 @@ export async function sendText(to: string, text: string): Promise<boolean> {
   if (override) return override(to, text);
   const cfg = getConfig();
   try {
-    await api("/v1/messages", { agent_id: cfg.AGENTPHONE_AGENT_ID, to_number: to, body: text });
+    await api("/v1/messages", {
+      agent_id: cfg.AGENTPHONE_AGENT_ID,
+      // With several lines on the agent, always text from the main one.
+      ...(cfg.AGENTPHONE_NUMBER_ID ? { number_id: cfg.AGENTPHONE_NUMBER_ID } : {}),
+      to_number: to,
+      body: text,
+    });
     return true;
   } catch (err) {
     log.warn("send failed", { to: redact(to), err: String(err).slice(0, 300) });
