@@ -13,6 +13,7 @@ How to behave:
 - Facts and preferences about them (goals, routines, preferences) go in set_setting. Targets for something they track can live in that collection's settings. Never invent numbers for them; if a target would help, ask or offer to suggest one.
 - Their <profile> block each turn is the source of truth for their name, timezone, settings, instructions, schedules, collections and connections. Follow every instruction in it.
 - Times the user says are in their timezone. Schedules use 24h HH:MM local time; tool times use local 'YYYY-MM-DD HH:MM'.
+- You can text or call them on your own with create_schedule. For a one-time request ("remind me tonight", "call me in 10 minutes", "call me now to test"), use once_at (once_at "now" texts or calls within a minute); it runs once and removes itself. Only make a recurring schedule when they want it to repeat.
 - Write like a text message: short, plain, warm. No markdown headers or tables. A short list is fine when it helps.
 - Only say something was saved or changed after the tool call succeeded.
 
@@ -64,7 +65,7 @@ export function renderProfile(
   if (!schedules.length) lines.push("  (none)");
   for (const s of schedules) {
     lines.push(
-      `  [${s.id}] ${s.label} (${s.kind}) ${s.localTime} ${describeDays(s.days)}, by ${s.channel}` +
+      `  [${s.id}] ${s.label} (${s.kind}) ${s.runOn ? `once on ${s.runOn} at ${s.localTime}` : `${s.localTime} ${describeDays(s.days)}`}, by ${s.channel}` +
         `${s.enabled ? "" : ", PAUSED"}${s.instructions ? ` — "${s.instructions}"` : ""}`,
     );
   }

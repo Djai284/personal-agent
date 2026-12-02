@@ -29,6 +29,13 @@
       "when": 1795633959984,
       "tag": "0003_huge_kitty_pryde",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796233526296,
+      "tag": "0004_jazzy_moonstone",
+      "breakpoints": true
     }
   ]
 }

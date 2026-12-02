@@ -6,7 +6,7 @@ import { type Schedule, schedules, users } from "../db/schema.js";
 import { log } from "../log.js";
 import { enqueue } from "../queue.js";
 import { getUser } from "../users.js";
-import { nextRun } from "./time.js";
+import { nextScheduleRun } from "./time.js";
 
 const TICK_MS = 60_000;
 // A run more than this late (e.g. the service was down) is skipped, not sent
@@ -18,7 +18,7 @@ const MAX_LATENESS_MS = 30 * 60_000;
  * SKIP LOCKED means two instances overlapping during a deploy never both
  * claim the same run.
  */
-async function claimDue(now: Date): Promise<Array<{ schedule: Schedule; late: boolean }>> {
+export async function claimDue(now: Date): Promise<Array<{ schedule: Schedule; late: boolean }>> {
   return db().transaction(async (tx) => {
     const due = await tx
       .select({ s: schedules, tz: users.timezone })
@@ -29,8 +29,13 @@ async function claimDue(now: Date): Promise<Array<{ schedule: Schedule; late: bo
       .for("update", { skipLocked: true, of: schedules });
     const claimed: Array<{ schedule: Schedule; late: boolean }> = [];
     for (const { s, tz } of due) {
-      const next = tz ? (nextRun(s.localTime, s.days, tz, now) ?? null) : null;
-      await tx.update(schedules).set({ nextRunAt: next, lastRunAt: now }).where(eq(schedules.id, s.id));
+      if (s.runOn) {
+        // One-off: it's done once claimed, so it doesn't linger in the profile.
+        await tx.delete(schedules).where(eq(schedules.id, s.id));
+      } else {
+        const next = tz ? (nextScheduleRun(s, tz, now) ?? null) : null;
+        await tx.update(schedules).set({ nextRunAt: next, lastRunAt: now }).where(eq(schedules.id, s.id));
+      }
       const late = now.getTime() - (s.nextRunAt?.getTime() ?? now.getTime()) > MAX_LATENESS_MS;
       claimed.push({ schedule: s, late });
     }

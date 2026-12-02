@@ -85,6 +85,33 @@ export function nextRun(localTime: string, days: number[], tz: string, after: Da
   return undefined;
 }
 
+const DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function isValidLocalDate(d: string): boolean {
+  const m = DATE_RE.exec(d);
+  if (!m) return false;
+  const cal = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])));
+  return cal.getUTCMonth() === Number(m[2]) - 1 && cal.getUTCDate() === Number(m[3]);
+}
+
+/**
+ * When a schedule should next run after `after`: the next matching day for a
+ * recurring one, or its single local date+time for a one-off (undefined once
+ * that has passed).
+ */
+export function nextScheduleRun(
+  s: { localTime: string; days: number[]; runOn?: string | null },
+  tz: string,
+  after: Date,
+): Date | undefined {
+  if (!s.runOn) return nextRun(s.localTime, s.days, tz, after);
+  const d = DATE_RE.exec(s.runOn);
+  const t = TIME_RE.exec(s.localTime);
+  if (!d || !t) return undefined;
+  const at = zonedToUtc(Number(d[1]), Number(d[2]), Number(d[3]), Number(t[1]), Number(t[2]), tz);
+  return at.getTime() > after.getTime() ? at : undefined;
+}
+
 /** "Tue Nov 25, 7:05 AM" in the user's zone, for prompts. */
 export function formatLocal(date: Date, tz: string): string {
   return new Intl.DateTimeFormat("en-US", {
