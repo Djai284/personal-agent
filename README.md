@@ -1,18 +1,63 @@
 # AgentPhone Personal Agent
 
-A personal agent on an AgentPhone number. It tracks your life and sends you the briefings and reminders you ask for. Each user shapes their own agent just by texting it. Multiple users are supported.
+A personal agent you text like a friend. It lives on a real phone number powered by **[AgentPhone](https://agentphone.ai)**. It tracks your life, answers questions about it, and sends you the briefings, reminders and calls you ask for. Each user shapes their own agent just by texting it, and multiple users are supported.
 
-See [PLAN.md](./PLAN.md) for the architecture, phases, and roadmap.
+This repo is also a worked example of building on AgentPhone. It shows one number serving many users over iMessage, SMS/RCS and WhatsApp, with signed webhooks, photos, typing indicators, tapbacks and outbound AI voice calls, all wired to a Claude tool-use loop.
+
+📚 **AgentPhone docs:** [docs.agentphone.ai](https://docs.agentphone.ai/welcome) · [Quickstart](https://docs.agentphone.ai/quickstart) · [API reference](https://docs.agentphone.ai/api-reference)
+
+## How it uses AgentPhone
+
+AgentPhone handles the phone side: the number, every messaging channel, and voice. This app is just an HTTP server that receives webhooks and calls the AgentPhone REST API.
+
+```
+ texter ──iMessage/SMS/RCS/WhatsApp──▶ AgentPhone number
+                                           │  signed webhook (agent.message, agent.reaction, …)
+                                           ▼
+                              POST /webhooks/agentphone   (this app)
+                                           │  per-user queue → Claude + tools → Postgres
+                                           ▼
+                     AgentPhone REST API: POST /v1/messages · /v1/calls · …/typing
+```
+
+| AgentPhone feature | What this agent does with it | Code | Docs |
+|---|---|---|---|
+| [Agents](https://docs.agentphone.ai/documentation/guides/agents) and [phone numbers](https://docs.agentphone.ai/documentation/guides/phone-numbers) | One agent and one number serve every user. The texter's number identifies them. | `src/config.ts` (`AGENTPHONE_AGENT_ID`) | [Agents](https://docs.agentphone.ai/documentation/guides/agents), [Phone numbers](https://docs.agentphone.ai/documentation/guides/phone-numbers) |
+| [Webhooks](https://docs.agentphone.ai/documentation/guides/webhooks) | Inbound messages, reactions and contact cards arrive as signed webhooks. They are verified (HMAC-SHA256 with a timestamp), deduped, and routed to a per-user queue. | `src/agentphone/webhook.ts`, `src/routes/webhooks.ts` | [Webhooks](https://docs.agentphone.ai/documentation/guides/webhooks) |
+| [Messages](https://docs.agentphone.ai/documentation/guides/messages) | Replies, scheduled briefs and reminders are sent with `POST /v1/messages`. Inbound photos (`mediaUrls`) are downloaded, converted from HEIC, and shown to Claude. | `src/agentphone/client.ts` (`sendText`), `src/media.ts` | [Messages](https://docs.agentphone.ai/documentation/guides/messages) |
+| [iMessage](https://docs.agentphone.ai/imessage) | Shows a typing bubble while the agent works, understands inline replies and tapbacks, and picks up the name a texter shares. Non-Apple phones fall back to SMS/RCS on the same number. | `src/agentphone/client.ts` (`showTyping`), `src/agentphone/webhook.ts` | [iMessage](https://docs.agentphone.ai/imessage), [RCS](https://docs.agentphone.ai/documentation/guides/rcs), [WhatsApp](https://docs.agentphone.ai/documentation/guides/whatsapp) |
+| [Calls](https://docs.agentphone.ai/documentation/guides/calls) | "Call me at 7 to wake me up" or "call me now". The scheduler places an outbound call with `POST /v1/calls`, and AgentPhone's hosted voice AI delivers a pre-written brief. | `src/schedule/scheduler.ts`, `src/agentphone/client.ts` (`placeCall`) | [Calls](https://docs.agentphone.ai/documentation/guides/calls) |
+
+## Run your own
+
+1. **Get an AgentPhone account and API key.** See [Quickstart](https://docs.agentphone.ai/quickstart) and [Authentication](https://docs.agentphone.ai/authentication).
+2. **Create an agent and attach a number.** See [Agents](https://docs.agentphone.ai/documentation/guides/agents) and [Phone numbers](https://docs.agentphone.ai/documentation/guides/phone-numbers). US SMS needs [registration](https://docs.agentphone.ai/sms-registration).
+3. **Point the agent's webhook at your server**, `https://<your-domain>/webhooks/agentphone`, and copy the webhook secret. See [Webhooks](https://docs.agentphone.ai/documentation/guides/webhooks).
+4. **Fill in `.env`** (see `.env.example`):
+
+   | Variable | What it is |
+   |---|---|
+   | `AGENTPHONE_API_KEY` | Your AgentPhone API key |
+   | `AGENTPHONE_AGENT_ID` | The agent that owns the number |
+   | `AGENTPHONE_WEBHOOK_SECRET` | Used to verify webhook signatures. Required in production; unsigned webhooks are rejected. |
+   | `ANTHROPIC_API_KEY` | Claude |
+   | `ADMIN_PHONES` | Comma-separated E.164 numbers that get admin rights |
+   | `OPEN_SIGNUPS` | `true` (default) lets anyone who texts the number sign up |
+   | `DATABASE_URL` | Postgres. Leave empty locally to use embedded PGlite. |
+
+5. **Run it** (see [Develop](#develop)), then text your number.
 
 ## What works now
 
-- **Chat by text** (Claude `claude-opus-5-5` with 15 tools). Anyone can text the number (`OPEN_SIGNUPS`, default on). Admins come only from `ADMIN_PHONES`.
+- **Chat by text.** Claude (`claude-opus-5-5`) with 24 tools. Anyone can text the number (`OPEN_SIGNUPS`, on by default). Admins come only from `ADMIN_PHONES`.
 - **Onboarding.** New users are asked their name, and their timezone is inferred from their number. Nothing is scheduled by default: users set up whatever briefings or reminders they want by asking.
-- **Everything is configurable by text.** Settings, standing instructions, and schedules (text or call, any time or days, the user's own wording).
+- **Everything is configurable by text.** Settings, standing instructions, and schedules. Schedules can be recurring or one-off ("remind me tonight at 9", "call me now"), by text or call, in the user's own wording.
 - **Track anything** with *collections* of free-form JSON *entries*. Meals (photo or description, with calorie/macro estimates and clarifying questions), lifts, inventory, purchases, or anything new, with no code needed. Supports text search, and totals per local day, week, or month.
 - **Photos.** iPhone HEIC/JPEG photos are converted, stored, and shown to Claude, and can be attached to entries.
-- **Apple Health.** "Connect my Apple Health" gives a private upload URL for the Health Auto Export app. Metrics and workouts become entries and are deduped across syncs.
-- **Scheduler.** Runs every minute, claims due schedules with `SKIP LOCKED`, and handles DST and timezone changes. Brief writers can look up data with read-only tools.
+- **Integrations.** Apple Health, Whoop, Gmail (read-only, several inboxes) and a Notion mirror. See [Integrations](#integrations).
+- **Scheduler.** Runs every minute, claims due schedules with `SKIP LOCKED`, and handles DST and timezone changes. Scheduled messages are written by the agent using read-only tools. One-offs remove themselves after running.
+
+See [PLAN.md](./PLAN.md) for the architecture, phases, and roadmap.
 
 ## Layout
 
@@ -25,9 +70,9 @@ src/
   media.ts              inbound photo download (AgentPhone only), HEIC→JPEG, storage
   db/                   Drizzle schema + migrate-on-boot
   agent/                prompt, tools, Claude turn loop, scheduled-message writer
-  agentphone/           webhook parsing/signature check, REST client
+  agentphone/           AgentPhone webhook parsing/signature check, REST client
   integrations/         apple-health, whoop, gmail, notion, oauth (state + token helpers)
-  routes/webhooks.ts    inbound messages → per-user queue → agent
+  routes/webhooks.ts    inbound AgentPhone webhooks → per-user queue → agent
   routes/public.ts      /media/:token, /ingest/apple-health/:token, /privacy
   routes/integrations.ts  OAuth start/callback per provider, Whoop webhook, pollers
   schedule/             timezone math + the 1-minute scheduler
@@ -54,10 +99,12 @@ npm install
 cp .env.example .env       # fill in values; leave DATABASE_URL empty for embedded PGlite
 npm test && npm run typecheck
 npm run dev
-npm run chat -- "hi" "I'm Sam, Eastern"   # local simulator: real Claude, in-memory DB, prints replies
+npm run chat -- "hi" "I'm Sam, Eastern"   # local simulator: real Claude, in-memory DB, prints replies instead of texting
 npm run db:generate        # after changing src/db/schema.ts
 ```
 
+To test real texts locally, expose `npm run dev` with a tunnel and point the AgentPhone agent's webhook at it. See AgentPhone's [testing guide](https://docs.agentphone.ai/documentation/reference/testing).
+
 ## Deploy
 
-The service runs on Railway (personal workspace, project `agentphone-personal-agent`, service `app` + Postgres). Service config lives in `.railway/railway.ts` (`railway config plan` / `apply`). Deploy with `railway up`. The AgentPhone agent's webhook points at `https://<domain>/webhooks/agentphone`.
+The service runs on Railway (project `agentphone-personal-agent`, service `app` + Postgres). Service config lives in `.railway/railway.ts` (`railway config plan` / `apply`). Deploy with `railway up`. The AgentPhone agent's webhook points at `https://<domain>/webhooks/agentphone`.
