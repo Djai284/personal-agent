@@ -60,7 +60,7 @@ export function privacyHtml(opts: { contactEmail: string; agentNumber: string })
 <table>
   <tr><th>Provider</th><th>Why</th></tr>
   <tr><td>AgentPhone</td><td>Phone number, sending and receiving texts and calls</td></tr>
-  <tr><td>Anthropic (Claude)</td><td>The AI model that reads your messages and relevant data to respond. Anthropic does not train models on data sent through its commercial API.</td></tr>
+  <tr><td>Anthropic (Claude)</td><td>The AI model that reads your messages and relevant data to respond. Anthropic does not train models on data sent through its commercial API. When the agent looks something up on the web, it uses Anthropic's web search and fetch tools: the search terms and page addresses go to Anthropic's search provider and to the websites visited, never your other data.</td></tr>
   <tr><td>Railway</td><td>Hosting and database</td></tr>
   <tr><td>Whoop, Google (Gmail), Apple Health export apps</td><td>Only if you connect them, as the source of your data</td></tr>
   <tr><td>Notion</td><td>Only if you connect it, as the place your tracked data is copied for viewing</td></tr>

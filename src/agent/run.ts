@@ -3,7 +3,7 @@ import type {
   BetaContentBlock,
   BetaContentBlockParam,
   BetaMessageParam,
-  BetaTool,
+  BetaToolUnion,
   BetaToolResultBlockParam,
 } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { redact, sendText, showTyping } from "../agentphone/client.js";
@@ -13,7 +13,7 @@ import type { Schedule, User } from "../db/schema.js";
 import { log } from "../log.js";
 import { getSettings, getUser, listInstructions, listSchedules, updateUser } from "../users.js";
 import { renderProfile, SYSTEM_PROMPT } from "./prompt.js";
-import { READ_ONLY_TOOL_DEFS, runTool, TOOL_DEFS, type ToolContext } from "./tools.js";
+import { readOnlyToolDefs, runTool, toolDefs, type ToolContext } from "./tools.js";
 
 let anthropic: Anthropic | undefined;
 function claude(): Anthropic {
@@ -73,7 +73,7 @@ async function profileFor(user: User): Promise<string> {
  */
 async function runLoop(
   history: BetaMessageParam[],
-  tools: BetaTool[],
+  tools: BetaToolUnion[],
   ctx: ToolContext,
   opts: { readOnly?: boolean; label: string },
 ): Promise<string> {
@@ -143,7 +143,7 @@ export async function handleInbound(user: User, msg: Inbound): Promise<void> {
     ];
     history.push({ role: "user", content: photos.length ? content : `${profile}\n\n${text || "(empty message)"}` });
 
-    let reply = await runLoop(history, TOOL_DEFS, ctx, { label: "chat" });
+    let reply = await runLoop(history, toolDefs(), ctx, { label: "chat" });
     // Ending on a tool round would leave the transcript unanswerable next turn.
     if (history[history.length - 1]?.role === "user") history.push({ role: "assistant", content: reply || "…" });
 
@@ -193,7 +193,7 @@ export async function composeScheduled(user: User, schedule: Schedule): Promise<
     `<scheduled_run id="${schedule.id}" kind="${schedule.kind}" label="${schedule.label}" channel="${schedule.channel}">\n` +
     `It's time for this schedule. Write exactly the message to deliver now${schedule.channel === "call" ? " (it will be spoken on a phone call, so no lists or symbols)" : ""}.\n` +
     `Follow the schedule's instructions and every global or schedule:${schedule.id} instruction in the profile.\n` +
-    `Look up whatever of their data fits this schedule's label and instructions (find_entries, summarize_entries, and search_email if they have Gmail linked). ` +
+    `Look up whatever of their data fits this schedule's label and instructions (find_entries, summarize_entries, search_email if they have Gmail linked, and web_search for things like weather or news when the schedule calls for it). ` +
     `Only state facts you looked up; leave out anything that has no data rather than mentioning it, unless the user asked to be reminded about it.\n` +
     (schedule.instructions ? `Schedule instructions: ${schedule.instructions}\n` : "") +
     `Your final reply is sent verbatim, so output only the message.\n</scheduled_run>`;
@@ -201,7 +201,7 @@ export async function composeScheduled(user: User, schedule: Schedule): Promise<
     ...plainTurns(trimHistory(user.history ?? []).slice(-20)),
     { role: "user", content: `${await profileFor(user)}\n\n${task}` },
   ];
-  return runLoop(history, READ_ONLY_TOOL_DEFS, { user }, { readOnly: true, label: `schedule:${schedule.id}` });
+  return runLoop(history, readOnlyToolDefs(), { user }, { readOnly: true, label: `schedule:${schedule.id}` });
 }
 
 /** Record a delivered scheduled message so the user's replies have context. */

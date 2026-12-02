@@ -1,10 +1,11 @@
-import type { BetaTool } from "@anthropic-ai/sdk/resources/beta/messages/messages";
+import type { BetaTool, BetaToolUnion } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { z } from "zod";
 import type { User } from "../db/schema.js";
 import { connectAppleHealth } from "../integrations/apple-health.js";
 import { disconnectWhoop, syncWhoop, whoopConfigured, whoopConnectLink } from "../integrations/whoop.js";
 import { disconnectGmail, gmailAccounts, gmailConfigured, gmailConnectLink, readEmail, searchEmail } from "../integrations/gmail.js";
 import { disconnectNotion, notionConfigured, notionConnectLink, syncNotion, trashNotionPage } from "../integrations/notion.js";
+import { getConfig } from "../config.js";
 import { db } from "../db/index.js";
 import { connections } from "../db/schema.js";
 import { and, eq } from "drizzle-orm";
@@ -724,11 +725,27 @@ const TOOLS = [
   }),
 ];
 
-export const TOOL_DEFS: BetaTool[] = TOOLS.map((t) => t.def);
+/**
+ * Anthropic-hosted web tools: they run on Anthropic's side, so the loop never
+ * executes them. Search costs per query; fetch only reaches URLs already in the
+ * conversation. Both filter results in code before they reach the context.
+ * Same for every user, so the cached prefix is shared.
+ */
+export const WEB_TOOL_DEFS: BetaToolUnion[] = [
+  { type: "web_search_20260318", name: "web_search", max_uses: 5 },
+  { type: "web_fetch_20260318", name: "web_fetch", max_uses: 5, max_content_tokens: 20_000 },
+];
 
-/** What scheduled runs may use: read-only lookups. */
+const webTools = (): BetaToolUnion[] => (getConfig().WEB_TOOLS ? WEB_TOOL_DEFS : []);
+
+export const toolDefs = (): BetaToolUnion[] => [...TOOLS.map((t) => t.def), ...webTools()];
+
+/** What scheduled runs may use: read-only lookups (the web tools are read-only too). */
 const READ_ONLY = new Set(["find_entries", "summarize_entries", "search_email", "read_email"]);
-export const READ_ONLY_TOOL_DEFS: BetaTool[] = TOOLS.filter((t) => READ_ONLY.has(t.def.name)).map((t) => t.def);
+export const readOnlyToolDefs = (): BetaToolUnion[] => [
+  ...TOOLS.filter((t) => READ_ONLY.has(t.def.name)).map((t) => t.def),
+  ...webTools(),
+];
 
 /** Validate and run one tool call. Never throws; errors go back to the model. */
 export async function runTool(name: string, rawInput: unknown, ctx: ToolContext, readOnly = false): Promise<Result> {

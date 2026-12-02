@@ -19,6 +19,8 @@ const EnvSchema = z.object({
 
   ANTHROPIC_API_KEY: z.string().min(1),
   CLAUDE_MODEL: z.string().default("claude-opus-5-5"),
+  // Anthropic-hosted web search ($10 per 1,000 searches) and fetch. On by default.
+  WEB_TOOLS: z.enum(["true", "false", "1", "0", ""]).default("true").transform((v) => v !== "false" && v !== "0"),
   CLAUDE_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
 
   // Base for /media and setup links. Defaults to Railway's public domain.
