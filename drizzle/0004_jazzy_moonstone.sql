@@ -1,0 +1,1 @@
+ALTER TABLE "schedules" ADD COLUMN "run_on" text;

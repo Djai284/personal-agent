@@ -9,7 +9,7 @@ import {
   userSettings,
   users,
 } from "./db/schema.js";
-import { nextRun } from "./schedule/time.js";
+import { nextScheduleRun } from "./schedule/time.js";
 
 /**
  * All user data access. Every function that reads or writes user-owned rows
@@ -114,10 +114,13 @@ export interface ScheduleInput {
   channel: "text" | "call";
   instructions: string;
   enabled: boolean;
+  /** Local "YYYY-MM-DD" for a one-off; null/omitted for recurring. */
+  runOn?: string | null;
 }
 
-export async function createSchedule(userId: string, tz: string, input: ScheduleInput): Promise<Schedule> {
-  const nextRunAt = input.enabled ? (nextRun(input.localTime, input.days, tz, new Date()) ?? null) : null;
+/** `runAt` overrides the computed time, e.g. "now" for a one-off. */
+export async function createSchedule(userId: string, tz: string, input: ScheduleInput, runAt?: Date): Promise<Schedule> {
+  const nextRunAt = input.enabled ? (runAt ?? nextScheduleRun(input, tz, new Date()) ?? null) : null;
   const [r] = await db().insert(schedules).values({ userId, ...input, nextRunAt }).returning();
   return r!;
 }
@@ -127,6 +130,7 @@ export async function updateSchedule(
   tz: string,
   id: number,
   patch: Partial<ScheduleInput>,
+  runAt?: Date,
 ): Promise<Schedule | undefined> {
   const [cur] = await db()
     .select()
@@ -135,7 +139,7 @@ export async function updateSchedule(
     .limit(1);
   if (!cur) return undefined;
   const merged = { ...cur, ...patch };
-  const nextRunAt = merged.enabled ? (nextRun(merged.localTime, merged.days, tz, new Date()) ?? null) : null;
+  const nextRunAt = merged.enabled ? (runAt ?? nextScheduleRun(merged, tz, new Date()) ?? null) : null;
   const [r] = await db()
     .update(schedules)
     .set({ ...patch, nextRunAt })
@@ -155,7 +159,7 @@ export async function deleteSchedule(userId: string, id: number): Promise<boolea
 /** After a timezone change every schedule keeps its local time, so recompute. */
 export async function rescheduleAll(userId: string, tz: string): Promise<void> {
   for (const s of await listSchedules(userId)) {
-    const nextRunAt = s.enabled ? (nextRun(s.localTime, s.days, tz, new Date()) ?? null) : null;
+    const nextRunAt = s.enabled ? (nextScheduleRun(s, tz, new Date()) ?? null) : null;
     await db().update(schedules).set({ nextRunAt }).where(and(eq(schedules.userId, userId), eq(schedules.id, s.id)));
   }
 }

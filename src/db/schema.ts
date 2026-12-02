@@ -69,13 +69,15 @@ export const schedules = pgTable(
   {
     id: integer("id").primaryKey().generatedAlwaysAsIdentity(),
     userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-    // morning_brief | night_report | reminder | custom
+    // free-form tag, e.g. brief | reminder | check_in
     kind: text("kind").notNull(),
     label: text("label").notNull(),
     // "HH:MM", 24h, in the user's timezone
     localTime: text("local_time").notNull(),
     // 0 = Sunday … 6 = Saturday
     days: integer("days").array().notNull().default(sql`'{0,1,2,3,4,5,6}'::int[]`),
+    // One-off: the local "YYYY-MM-DD" it runs on (days is ignored). Null = recurring.
+    runOn: text("run_on"),
     // text | call
     channel: text("channel").notNull().default("text"),
     // What the user asked this schedule to do, in their words.

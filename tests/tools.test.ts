@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { runTool } from "../src/agent/tools.js";
 import { initDb } from "../src/db/index.js";
+import { claimDue } from "../src/schedule/scheduler.js";
 import { createUser, getSettings, getUser, listInstructions, listSchedules } from "../src/users.js";
 
 beforeAll(async () => {
@@ -53,5 +54,43 @@ describe("tools", () => {
     const after = (await listSchedules(u.id))[0]!;
     expect(after.localTime).toBe("07:00");
     expect(after.nextRunAt!.getTime()).not.toBe(before.getTime());
+  });
+
+  it("one-off schedules run once and remove themselves", async () => {
+    const u = await createUser("+15550000006", false);
+    await runTool("update_profile", { timezone: "America/New_York" }, { user: u });
+    const user = (await getUser(u.id))!;
+
+    // needs exactly one of local_time / once_at
+    expect((await runTool("create_schedule", { kind: "reminder", label: "x" }, { user })).ok).toBe(false);
+    expect(
+      (await runTool("create_schedule", { kind: "reminder", label: "x", local_time: "07:00", once_at: "now" }, { user })).ok,
+    ).toBe(false);
+    // past times are rejected
+    expect((await runTool("create_schedule", { kind: "reminder", label: "x", once_at: "2020-01-01 09:00" }, { user })).ok).toBe(false);
+
+    const later = await runTool(
+      "create_schedule",
+      { kind: "reminder", label: "Permit docs", once_at: "2099-01-01 19:00" },
+      { user },
+    );
+    expect(later).toMatchObject({ ok: true, one_off: true });
+    const call = await runTool("create_schedule", { kind: "test_call", label: "Test call", once_at: "now", channel: "call" }, { user });
+    expect(call).toMatchObject({ ok: true, one_off: true });
+
+    const claimed = await claimDue(new Date(Date.now() + 1000));
+    expect(claimed.map((c) => c.schedule.label)).toContain("Test call");
+    const left = await listSchedules(u.id);
+    expect(left.map((s) => [s.label, s.runOn])).toEqual([["Permit docs", "2099-01-01"]]);
+  });
+
+  it("recurring schedules advance instead of being removed when claimed", async () => {
+    const u = await createUser("+15550000007", false);
+    await runTool("update_profile", { timezone: "America/New_York" }, { user: u });
+    await runTool("create_schedule", { kind: "brief", label: "Daily", local_time: "07:00" }, { user: (await getUser(u.id))! });
+    const [s] = await listSchedules(u.id);
+    await claimDue(new Date(s!.nextRunAt!.getTime() + 1000));
+    const [after] = await listSchedules(u.id);
+    expect(after!.nextRunAt!.getTime()).toBeGreaterThan(s!.nextRunAt!.getTime());
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isValidLocalTime, isValidTimezone, nextRun } from "../src/schedule/time.js";
+import { isValidLocalDate, isValidLocalTime, isValidTimezone, nextRun, nextScheduleRun } from "../src/schedule/time.js";
 
 const NY = "America/New_York";
 const EVERY = [0, 1, 2, 3, 4, 5, 6];
@@ -38,5 +38,20 @@ describe("validation", () => {
     expect(isValidLocalTime("07:00")).toBe(true);
     expect(isValidLocalTime("7:00")).toBe(false);
     expect(isValidLocalTime("24:00")).toBe(false);
+  });
+});
+
+describe("one-off schedules", () => {
+  const at = new Date("2026-12-02T16:00:00Z"); // 11:00 EST
+  it("runs once at its local date and time, then never again", () => {
+    const s = { localTime: "19:00", days: [], runOn: "2026-12-02" };
+    expect(nextScheduleRun(s, NY, at)?.toISOString()).toBe("2026-12-03T00:00:00.000Z");
+    expect(nextScheduleRun(s, NY, new Date("2026-12-03T00:00:00Z"))).toBeUndefined();
+  });
+
+  it("validates calendar dates", () => {
+    expect(isValidLocalDate("2026-12-02")).toBe(true);
+    expect(isValidLocalDate("2026-02-30")).toBe(false);
+    expect(isValidLocalDate("2026-12-2")).toBe(false);
   });
 });

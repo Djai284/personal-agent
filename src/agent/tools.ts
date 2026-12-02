@@ -17,7 +17,15 @@ import {
   updateEntry,
   upsertCollection,
 } from "../data.js";
-import { formatLocal, isValidLocalTime, isValidTimezone, parseUserTime } from "../schedule/time.js";
+import {
+  formatLocal,
+  isValidLocalDate,
+  isValidLocalTime,
+  isValidTimezone,
+  nextScheduleRun,
+  parseUserTime,
+  partsIn,
+} from "../schedule/time.js";
 import {
   addInstruction,
   createSchedule,
@@ -54,6 +62,25 @@ function tool<S extends z.ZodType>(t: ToolDef<S>): ToolDef<S> {
 const Days = z.array(z.number().int().min(0).max(6)).min(1).max(7);
 const LocalTime = z.string().refine(isValidLocalTime, "use 24h HH:MM, e.g. 07:00");
 const Channel = z.enum(["text", "call"]);
+const OnceAt = z.string().trim().regex(/^(now|\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2})$/, "use local 'YYYY-MM-DD HH:MM' or 'now'");
+
+/** A one-off's local date and time, and when it runs ("now" runs on the next tick). */
+function resolveOnceAt(
+  onceAt: string,
+  tz: string,
+): { runOn: string; localTime: string; at?: Date } | { error: string } {
+  const now = new Date();
+  if (onceAt === "now") {
+    const p = partsIn(now, tz);
+    const pad = (n: number) => String(n).padStart(2, "0");
+    return { runOn: `${p.year}-${pad(p.month)}-${pad(p.day)}`, localTime: `${pad(p.hour)}:${pad(p.minute)}`, at: now };
+  }
+  const [runOn, localTime] = onceAt.split(/[ T]/) as [string, string];
+  if (!isValidLocalDate(runOn) || !isValidLocalTime(localTime)) return { error: `invalid date/time ${onceAt}` };
+  const at = nextScheduleRun({ runOn, localTime, days: [] }, tz, now);
+  if (!at) return { error: `${onceAt} has already passed (it's ${formatLocal(now, tz)}); use 'now' or a future time` };
+  return { runOn, localTime };
+}
 
 const DAYS_SCHEMA = {
   type: "array",
@@ -175,41 +202,56 @@ const TOOLS = [
     def: {
       name: "create_schedule",
       description:
-        "Create a recurring message or call at a local time: a brief, a reminder, or anything the user asks for. Put what the user wants it to say or do, in their words, in instructions.",
+        "Schedule a message or call: a brief, a reminder, a wake-up call, anything the user asks for. Recurring: give local_time (and days). One-off (\"remind me tonight at 9\", \"call me in 10 minutes\", \"call me now to test\"): give once_at instead; it runs once and then removes itself. Put what the user wants it to say or do, in their words, in instructions.",
       input_schema: {
         type: "object",
         properties: {
           kind: { type: "string", description: "short snake_case tag for what it is, e.g. brief, reminder, check_in" },
           label: { type: "string", description: "short name, e.g. 'Water reminder'" },
-          local_time: { type: "string", description: "24h HH:MM in the user's timezone" },
+          local_time: { type: "string", description: "recurring only: 24h HH:MM in the user's timezone" },
           days: DAYS_SCHEMA,
+          once_at: {
+            type: "string",
+            description: "one-off only: local 'YYYY-MM-DD HH:MM', or 'now' to text/call within the next minute",
+          },
           channel: { type: "string", enum: ["text", "call"], description: "default text" },
           instructions: { type: "string" },
         },
-        required: ["kind", "label", "local_time"],
+        required: ["kind", "label"],
       },
     },
-    schema: z.object({
-      kind: z.string().trim().regex(/^[a-z][a-z0-9_]{0,39}$/, "short snake_case tag, e.g. reminder"),
-      label: z.string().trim().min(1).max(80),
-      local_time: LocalTime,
-      days: Days.optional(),
-      channel: Channel.default("text"),
-      instructions: z.string().max(2000).default(""),
-    }),
+    schema: z
+      .object({
+        kind: z.string().trim().regex(/^[a-z][a-z0-9_]{0,39}$/, "short snake_case tag, e.g. reminder"),
+        label: z.string().trim().min(1).max(80),
+        local_time: LocalTime.optional(),
+        days: Days.optional(),
+        once_at: OnceAt.optional(),
+        channel: Channel.default("text"),
+        instructions: z.string().max(2000).default(""),
+      })
+      .refine((v) => !!v.local_time !== !!v.once_at, "give local_time for recurring or once_at for one-off, not both"),
     async run(input, ctx) {
       const tz = await needTimezone(ctx);
       if (!tz) return { ok: false, error: "ask the user's timezone first" };
-      const s = await createSchedule(ctx.user.id, tz, {
-        kind: input.kind,
-        label: input.label,
-        localTime: input.local_time,
-        days: input.days ?? [0, 1, 2, 3, 4, 5, 6],
-        channel: input.channel,
-        instructions: input.instructions,
-        enabled: true,
-      });
-      return { ok: true, id: s.id, next_run_utc: s.nextRunAt?.toISOString() ?? null };
+      const when = input.once_at ? resolveOnceAt(input.once_at, tz) : undefined;
+      if (when && "error" in when) return { ok: false, error: when.error };
+      const s = await createSchedule(
+        ctx.user.id,
+        tz,
+        {
+          kind: input.kind,
+          label: input.label,
+          localTime: when?.localTime ?? input.local_time!,
+          days: input.days ?? [0, 1, 2, 3, 4, 5, 6],
+          runOn: when?.runOn ?? null,
+          channel: input.channel,
+          instructions: input.instructions,
+          enabled: true,
+        },
+        when?.at,
+      );
+      return { ok: true, id: s.id, one_off: !!s.runOn, runs_at: s.nextRunAt ? formatLocal(s.nextRunAt, tz) : null };
     },
   }),
 
@@ -217,7 +259,7 @@ const TOOLS = [
     def: {
       name: "update_schedule",
       description:
-        "Change a schedule: time, days, text vs call, its instructions, or pause/resume it (enabled). Only send the fields that change.",
+        "Change a schedule: time, days, text vs call, its instructions, or pause/resume it (enabled). Only send the fields that change. once_at moves a one-off to a new local date and time (or turns a schedule into a one-off).",
       input_schema: {
         type: "object",
         properties: {
@@ -225,6 +267,7 @@ const TOOLS = [
           label: { type: "string" },
           local_time: { type: "string" },
           days: DAYS_SCHEMA,
+          once_at: { type: "string", description: "local 'YYYY-MM-DD HH:MM', or 'now'" },
           channel: { type: "string", enum: ["text", "call"] },
           instructions: { type: "string", description: "replaces the previous instructions" },
           enabled: { type: "boolean" },
@@ -237,6 +280,7 @@ const TOOLS = [
       label: z.string().trim().min(1).max(80).optional(),
       local_time: LocalTime.optional(),
       days: Days.optional(),
+      once_at: OnceAt.optional(),
       channel: Channel.optional(),
       instructions: z.string().max(2000).optional(),
       enabled: z.boolean().optional(),
@@ -244,16 +288,28 @@ const TOOLS = [
     async run(input, ctx) {
       const tz = await needTimezone(ctx);
       if (!tz) return { ok: false, error: "ask the user's timezone first" };
-      const s = await updateSchedule(ctx.user.id, tz, input.id, {
-        ...(input.label !== undefined ? { label: input.label } : {}),
-        ...(input.local_time !== undefined ? { localTime: input.local_time } : {}),
-        ...(input.days !== undefined ? { days: input.days } : {}),
-        ...(input.channel !== undefined ? { channel: input.channel } : {}),
-        ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
-        ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
-      });
+      const when = input.once_at ? resolveOnceAt(input.once_at, tz) : undefined;
+      if (when && "error" in when) return { ok: false, error: when.error };
+      const s = await updateSchedule(
+        ctx.user.id,
+        tz,
+        input.id,
+        {
+          ...(input.label !== undefined ? { label: input.label } : {}),
+          ...(input.local_time !== undefined ? { localTime: input.local_time } : {}),
+          ...(input.days !== undefined ? { days: input.days } : {}),
+          ...(when ? { runOn: when.runOn, localTime: when.localTime } : {}),
+          ...(input.channel !== undefined ? { channel: input.channel } : {}),
+          ...(input.instructions !== undefined ? { instructions: input.instructions } : {}),
+          ...(input.enabled !== undefined ? { enabled: input.enabled } : {}),
+        },
+        when?.at,
+      );
       if (!s) return { ok: false, error: "no such schedule" };
-      return { ok: true, next_run_utc: s.nextRunAt?.toISOString() ?? null };
+      if (s.runOn && s.enabled && !s.nextRunAt) {
+        return { ok: true, warning: "this one-off's time has already passed, so it won't run; give a new once_at or delete it" };
+      }
+      return { ok: true, runs_at: s.nextRunAt ? formatLocal(s.nextRunAt, tz) : null };
     },
   }),
 
