@@ -1,7 +1,9 @@
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "./db/index.js";
 import {
+  invites,
   processedEvents,
+  waitlist,
   schedules,
   type Schedule,
   type User,
@@ -162,6 +164,53 @@ export async function rescheduleAll(userId: string, tz: string): Promise<void> {
     const nextRunAt = s.enabled ? (nextScheduleRun(s, tz, new Date()) ?? null) : null;
     await db().update(schedules).set({ nextRunAt }).where(and(eq(schedules.userId, userId), eq(schedules.id, s.id)));
   }
+}
+
+// ---- beta access ----
+
+/** "+1 (860) 977-1234", "8609771234" → "+18609771234"; undefined if it isn't a phone number. */
+export function normalizePhone(input: string): string | undefined {
+  const digits = input.replace(/[^\d+]/g, "");
+  const e164 = digits.startsWith("+") ? digits : digits.length === 10 ? `+1${digits}` : digits.length === 11 && digits.startsWith("1") ? `+${digits}` : "";
+  return /^\+[1-9]\d{7,14}$/.test(e164) ? e164 : undefined;
+}
+
+export async function isInvited(phone: string): Promise<boolean> {
+  const [r] = await db().select({ phone: invites.phone }).from(invites).where(eq(invites.phone, phone)).limit(1);
+  return !!r;
+}
+
+export async function addInvite(phone: string, invitedBy: string): Promise<void> {
+  await db().insert(invites).values({ phone, invitedBy }).onConflictDoNothing();
+  await db().delete(waitlist).where(eq(waitlist.phone, phone));
+}
+
+export async function removeInvite(phone: string): Promise<boolean> {
+  const r = await db().delete(invites).where(eq(invites.phone, phone)).returning({ phone: invites.phone });
+  return r.length > 0;
+}
+
+export async function listInvites() {
+  const [inv, wait, joined] = await Promise.all([
+    db().select().from(invites).orderBy(asc(invites.createdAt)),
+    db().select().from(waitlist).orderBy(asc(waitlist.createdAt)),
+    db().select({ phone: users.phone }).from(users),
+  ]);
+  const have = new Set(joined.map((u) => u.phone));
+  return {
+    invited: inv.map((i) => ({ phone: i.phone, joined: have.has(i.phone), invited_at: i.createdAt })),
+    waitlist: wait.map((w) => ({ phone: w.phone, first_message: w.firstMessage, at: w.createdAt })),
+  };
+}
+
+/** Record an uninvited texter. True the first time, so they're answered only once. */
+export async function joinWaitlist(phone: string, firstMessage: string): Promise<boolean> {
+  const r = await db()
+    .insert(waitlist)
+    .values({ phone, firstMessage: firstMessage.slice(0, 500) })
+    .onConflictDoNothing()
+    .returning({ phone: waitlist.phone });
+  return r.length > 0;
 }
 
 // ---- webhook dedupe ----

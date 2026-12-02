@@ -42,14 +42,14 @@ AgentPhone handles the phone side: the number, every messaging channel, and voic
    | `AGENTPHONE_WEBHOOK_SECRET` | Used to verify webhook signatures. Required in production; unsigned webhooks are rejected. |
    | `ANTHROPIC_API_KEY` | Claude |
    | `ADMIN_PHONES` | Comma-separated E.164 numbers that get admin rights |
-   | `OPEN_SIGNUPS` | `true` (default) lets anyone who texts the number sign up |
+   | `OPEN_SIGNUPS` | `false` (default): invite-only. Admins invite numbers by texting the agent ("invite 860-555-1234"), and uninvited texters get one "private beta" reply and go on a waitlist. `true` lets anyone sign up. |
    | `DATABASE_URL` | Postgres. Leave empty locally to use embedded PGlite. |
 
 5. **Run it** (see [Develop](#develop)), then text your number.
 
 ## What works now
 
-- **Chat by text.** Claude (`claude-opus-5-5`) with 24 tools. Anyone can text the number (`OPEN_SIGNUPS`, on by default). Admins come only from `ADMIN_PHONES`.
+- **Chat by text.** Claude (`claude-opus-5-5`) with 27 tools, plus web search and fetch. Invite-only by default: admins invite people by text (`OPEN_SIGNUPS=true` opens it to anyone). Admins come only from `ADMIN_PHONES`.
 - **Onboarding.** New users are asked their name, and their timezone is inferred from their number. Nothing is scheduled by default: users set up whatever briefings or reminders they want by asking.
 - **Everything is configurable by text.** Settings, standing instructions, and schedules. Schedules can be recurring or one-off ("remind me tonight at 9", "call me now"), by text or call, in the user's own wording.
 - **Track anything** with *collections* of free-form JSON *entries*. Meals (photo or description, with calorie/macro estimates and clarifying questions), lifts, inventory, purchases, or anything new, with no code needed. Supports text search, and totals per local day, week, or month.

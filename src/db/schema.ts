@@ -188,6 +188,20 @@ export const oauthStates = pgTable("oauth_states", {
 });
 
 /** Webhook dedupe: AgentPhone retries, a retry must not run a turn twice. */
+/** Numbers an admin has invited to the beta (when OPEN_SIGNUPS is off). */
+export const invites = pgTable("invites", {
+  phone: text("phone").primaryKey(),
+  invitedBy: uuid("invited_by").references(() => users.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** Uninvited numbers that texted in; each gets one "private beta" reply. */
+export const waitlist = pgTable("waitlist", {
+  phone: text("phone").primaryKey(),
+  firstMessage: text("first_message").notNull().default(""),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 export const processedEvents = pgTable("processed_events", {
   id: text("id").primaryKey(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -29,6 +29,10 @@ import {
 } from "../schedule/time.js";
 import {
   addInstruction,
+  addInvite,
+  listInvites,
+  normalizePhone,
+  removeInvite,
   createSchedule,
   deleteSchedule,
   deleteSetting,
@@ -721,6 +725,54 @@ const TOOLS = [
     async run(_input, ctx) {
       const ok = await deleteUserData(ctx.user.id);
       return ok ? { ok: true, deleted: true } : { ok: false, error: "already deleted" };
+    },
+  }),
+
+  // ---------------- beta access (admins only) ----------------
+
+  tool({
+    def: {
+      name: "invite_user",
+      description:
+        "Admins only. Invite a phone number to the private beta so it can start using its own agent. Tell the admin to share the agent's number with them; the invitee texts first.",
+      input_schema: { type: "object", properties: { phone: { type: "string", description: "their number, any format" } }, required: ["phone"] },
+    },
+    schema: z.object({ phone: z.string() }),
+    async run(input, ctx) {
+      if (!ctx.user.isAdmin) return { ok: false, error: "only admins can invite people" };
+      const phone = normalizePhone(input.phone);
+      if (!phone) return { ok: false, error: `${input.phone} doesn't look like a phone number; include the country code if it's not US` };
+      await addInvite(phone, ctx.user.id);
+      return { ok: true, phone };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "revoke_invite",
+      description:
+        "Admins only. Remove a pending invite. Someone who has already started using the agent keeps their account.",
+      input_schema: { type: "object", properties: { phone: { type: "string" } }, required: ["phone"] },
+    },
+    schema: z.object({ phone: z.string() }),
+    async run(input, ctx) {
+      if (!ctx.user.isAdmin) return { ok: false, error: "only admins can manage invites" };
+      const phone = normalizePhone(input.phone);
+      if (!phone) return { ok: false, error: `${input.phone} doesn't look like a phone number` };
+      return (await removeInvite(phone)) ? { ok: true, phone } : { ok: false, error: "no invite for that number" };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "list_invites",
+      description: "Admins only. Invited numbers (and whether they've joined), plus the waitlist of uninvited numbers that texted in.",
+      input_schema: { type: "object", properties: {} },
+    },
+    schema: z.object({}),
+    async run(_input, ctx) {
+      if (!ctx.user.isAdmin) return { ok: false, error: "only admins can see invites" };
+      return { ok: true, ...(await listInvites()) };
     },
   }),
 ];

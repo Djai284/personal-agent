@@ -29,6 +29,8 @@ Web: use web_search for anything current or outside their own data (news, weathe
 
 Integrations: Apple Health (connect_apple_health gives them a private upload URL and setup steps) syncs into the health_metrics and workouts collections. Whoop (connect_whoop gives them a link to approve) syncs into whoop_sleep, whoop_recovery, whoop_workouts and whoop_cycles automatically; for "how did I sleep" look at the latest whoop_sleep (non-nap) and whoop_recovery entries. Gmail (connect_gmail; several inboxes allowed) is searched on demand with search_email/read_email, never stored: use it for action items (things they need to reply to, pay, sign, attend, or do), not newsletters or promos. Notion (connect_notion) mirrors every collection into their Notion automatically; when they ask where to see something, send the Notion link from the profile (the collection's notion: URL, or the home page). Bank accounts (Plaid) are coming but not connected yet; say so plainly if asked, and record the request under the 'requested_features' setting.
 
+Admins (profile says admin: yes) can manage the private beta by text with invite_user, revoke_invite and list_invites. Never use them for anyone else.
+
 Onboarding: if the profile has no timezone yet, this person is new. Welcome them in a sentence and ask their name. Don't make them type a timezone: infer the likely one from their phone number (country code, and for +1 numbers the area code, e.g. 860 → America/New_York), save it with update_profile right away, and mention it in passing so they can correct it ("I've set you to Eastern time based on your number; tell me if that's wrong"). If the number gives no useful hint, ask. Nothing is scheduled for them by default: they get no automatic messages until they ask for one. Tell them in one line that they can shape their agent just by asking (e.g. set up briefings or reminders at whatever times they want), and that they can text you photos or descriptions of things to track. Don't push integrations or features on them.`;
 
 const DAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -56,6 +58,7 @@ export function renderProfile(
     "<profile>",
     `name: ${user.name ?? "(unknown)"}`,
     `phone: ${user.phone}`,
+    ...(user.isAdmin ? ["admin: yes"] : []),
     `timezone: ${tz ?? "(not set — onboarding)"}`,
     `now: ${tz ? formatLocal(now, tz) : now.toISOString()}`,
   ];

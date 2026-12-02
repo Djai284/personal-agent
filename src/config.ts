@@ -45,9 +45,9 @@ const EnvSchema = z.object({
 
   // The only source of admin status (synced to users.is_admin on boot).
   ADMIN_PHONES: phoneList,
-  // On (default): anyone who texts the number gets onboarded.
-  // Off: only admins and ALLOWED_PHONES can start a conversation.
-  OPEN_SIGNUPS: z.enum(["true", "false", "1", "0", ""]).default("true").transform((v) => v !== "false" && v !== "0"),
+  // Off (default): only admins, ALLOWED_PHONES and numbers an admin invited by
+  // text can start a conversation. On: anyone who texts the number gets onboarded.
+  OPEN_SIGNUPS: z.enum(["true", "false", "1", "0", ""]).default("false").transform((v) => v === "true" || v === "1"),
   ALLOWED_PHONES: phoneList,
 });
 

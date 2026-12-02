@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { redact } from "../agentphone/client.js";
+import { redact, sendText } from "../agentphone/client.js";
 import { parseAgentPhoneEvent, verifyAgentPhoneSignature } from "../agentphone/webhook.js";
 import { handleInbound } from "../agent/run.js";
 import { getConfig } from "../config.js";
@@ -8,21 +8,25 @@ import type { User } from "../db/schema.js";
 import { log } from "../log.js";
 import { ingestInbound } from "../media.js";
 import { enqueue } from "../queue.js";
-import { claimEvent, createUser, findUserByPhone } from "../users.js";
+import { claimEvent, createUser, findUserByPhone, isInvited, joinWaitlist } from "../users.js";
 
 export const webhooks = new Hono();
 
+const BETA_REPLY =
+  "Hi! This is a personal agent in private beta, so it only works for invited numbers right now. " +
+  "I've noted your interest. If someone shared this number with you, ask them to invite you.";
+
 /**
- * Who may talk to the agent: anyone when OPEN_SIGNUPS is on (the default),
- * otherwise admins and ALLOWED_PHONES. Admin status comes only from
- * ADMIN_PHONES (synced on boot), never from who texted first.
+ * Who may talk to the agent: anyone when OPEN_SIGNUPS is on; otherwise
+ * admins, ALLOWED_PHONES, and numbers an admin invited (the default). Admin
+ * status comes only from ADMIN_PHONES (synced on boot), never from who texted first.
  */
 async function resolveUser(phone: string): Promise<User | undefined> {
   const cfg = getConfig();
   const existing = await findUserByPhone(phone);
   if (existing) return existing;
   const isAdmin = cfg.ADMIN_PHONES.has(phone);
-  if (isAdmin || cfg.OPEN_SIGNUPS || cfg.ALLOWED_PHONES.has(phone)) return createUser(phone, isAdmin);
+  if (isAdmin || cfg.OPEN_SIGNUPS || cfg.ALLOWED_PHONES.has(phone) || (await isInvited(phone))) return createUser(phone, isAdmin);
   return undefined;
 }
 
@@ -62,8 +66,12 @@ webhooks.post("/webhooks/agentphone", async (c) => {
 
   const user = await resolveUser(ev.from);
   if (!user) {
-    log.info("message from unknown number ignored", { who: redact(ev.from) });
-    return c.json({ ok: true, ignored: "not a user" });
+    // One polite reply per number, then silence (no cost, no loops).
+    if (await joinWaitlist(ev.from, ev.text)) {
+      log.info("uninvited number added to waitlist", { who: redact(ev.from) });
+      void sendText(ev.from, BETA_REPLY);
+    }
+    return c.json({ ok: true, ignored: "not invited" });
   }
   void enqueue(ev.from, async () => {
     // Re-read inside the queue: an earlier queued turn may have changed history.

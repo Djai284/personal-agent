@@ -94,3 +94,29 @@ describe("tools", () => {
     expect(after!.nextRunAt!.getTime()).toBeGreaterThan(s!.nextRunAt!.getTime());
   });
 });
+
+describe("beta access", () => {
+  it("normalizes phone numbers", async () => {
+    const { normalizePhone } = await import("../src/users.js");
+    expect(normalizePhone("(860) 977-1234")).toBe("+18609771234");
+    expect(normalizePhone("+44 20 7946 0958")).toBe("+442079460958");
+    expect(normalizePhone("hello")).toBeUndefined();
+  });
+
+  it("only admins can invite, and invites/waitlist are tracked", async () => {
+    const { isInvited, joinWaitlist } = await import("../src/users.js");
+    const admin = await createUser("+15550000100", true);
+    const nobody = await createUser("+15550000101", false);
+    expect((await runTool("invite_user", { phone: "555-000-0199" }, { user: nobody })).ok).toBe(false);
+
+    expect(await joinWaitlist("+15550000199", "hi")).toBe(true);
+    expect(await joinWaitlist("+15550000199", "hello again")).toBe(false); // answered once only
+
+    expect(await runTool("invite_user", { phone: "555-000-0199" }, { user: admin })).toMatchObject({ ok: true, phone: "+15550000199" });
+    expect(await isInvited("+15550000199")).toBe(true);
+    const list = await runTool("list_invites", {}, { user: admin });
+    expect(list).toMatchObject({ ok: true, waitlist: [] }); // inviting clears the waitlist entry
+    expect((await runTool("revoke_invite", { phone: "+15550000199" }, { user: admin })).ok).toBe(true);
+    expect(await isInvited("+15550000199")).toBe(false);
+  });
+});
