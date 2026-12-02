@@ -56,6 +56,7 @@ const Envelope = z
     channel: z.string().nullish(),
     agentId: z.string().nullish(),
     data: z.unknown(),
+    recentHistory: z.array(z.unknown()).nullish(),
   })
   .loose();
 
@@ -98,7 +99,18 @@ export type InboundEvent =
   /** A message in a group thread the number was added to. */
   | { kind: "group"; groupId: string; from: string | undefined; to: string | undefined; channel: string }
   /** Someone is on a phone call with the number and just said something. */
-  | { kind: "voice"; from: string | undefined; to: string | undefined; agentId: string | undefined }
+  | {
+      kind: "voice";
+      callId: string | undefined;
+      from: string | undefined;
+      to: string | undefined;
+      agentId: string | undefined;
+      direction: string | undefined;
+      /** What the caller just said. */
+      transcript: string;
+      /** Earlier turns of this call, oldest first ("inbound" = the caller). */
+      recentHistory: Array<{ content: string; direction: string }>;
+    }
   /** A call ended (notification only; AgentPhone doesn't retry these). */
   | {
       kind: "call_ended";
@@ -107,6 +119,10 @@ export type InboundEvent =
       to: string | undefined;
       agentId: string | undefined;
       direction: string | undefined;
+      durationSeconds: number | undefined;
+      summary: string | undefined;
+      /** Full call transcript, oldest first. */
+      turns: Array<{ role: string; content: string }>;
     }
   | { kind: "ignore"; reason: string };
 
@@ -127,8 +143,15 @@ const CallData = z
     from: z.string().nullish(),
     to: z.string().nullish(),
     direction: z.string().nullish(),
+    // agent.message (voice): what the caller just said. agent.call_ended: the
+    // whole call as [{role, content}].
+    transcript: z.union([z.string(), z.array(z.object({ role: z.string(), content: z.string() }).loose())]).nullish(),
+    summary: z.string().nullish(),
+    durationSeconds: z.number().nullish(),
   })
   .loose();
+
+const HistoryItem = z.object({ content: z.string().nullish(), direction: z.string().nullish() }).loose();
 
 // The line is one number on both iMessage (falling back to SMS/RCS for
 // non-Apple phones) and WhatsApp. Whichever they use, it's the same person.
@@ -173,6 +196,9 @@ export function parseAgentPhoneEvent(body: unknown): InboundEvent {
       to: c.data.to ?? undefined,
       agentId: env.data.agentId ?? undefined,
       direction: c.data.direction ?? undefined,
+      durationSeconds: c.data.durationSeconds ?? undefined,
+      summary: c.data.summary?.trim() || undefined,
+      turns: Array.isArray(c.data.transcript) ? c.data.transcript.map((t) => ({ role: t.role, content: t.content })) : [],
     };
   }
   if (env.data.event === "agent.reaction") {
@@ -200,11 +226,20 @@ export function parseAgentPhoneEvent(body: unknown): InboundEvent {
   const channel = env.data.channel ?? "imessage";
   if (channel === "voice") {
     const c = CallData.safeParse(env.data.data);
+    const d = c.success ? c.data : undefined;
+    const recentHistory = (env.data.recentHistory ?? []).flatMap((h) => {
+      const p = HistoryItem.safeParse(h);
+      return p.success && p.data.content ? [{ content: p.data.content, direction: p.data.direction ?? "" }] : [];
+    });
     return {
       kind: "voice",
-      from: c.success ? (c.data.from ?? undefined) : undefined,
-      to: c.success ? (c.data.to ?? undefined) : undefined,
+      callId: d?.callId ?? undefined,
+      from: d?.from ?? undefined,
+      to: d?.to ?? undefined,
       agentId: env.data.agentId ?? undefined,
+      direction: d?.direction ?? undefined,
+      transcript: typeof d?.transcript === "string" ? d.transcript.trim() : "",
+      recentHistory,
     };
   }
   if (!TEXT_CHANNELS.has(channel)) return { kind: "ignore", reason: `channel ${channel}` };

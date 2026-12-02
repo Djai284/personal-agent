@@ -76,7 +76,7 @@ async function runLoop(
   history: BetaMessageParam[],
   tools: BetaToolUnion[],
   ctx: ToolContext,
-  opts: { readOnly?: boolean; label: string },
+  opts: { readOnly?: boolean; label: string; effort?: "low" | "medium" | "high" | "xhigh" | "max" },
 ): Promise<string> {
   const cfg = getConfig();
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
@@ -88,7 +88,7 @@ async function runLoop(
       tools,
       messages: history,
       cache_control: { type: "ephemeral" },
-      output_config: { effort: cfg.CLAUDE_EFFORT },
+      output_config: { effort: opts.effort ?? cfg.CLAUDE_EFFORT },
       ...fallback(cfg.CLAUDE_MODEL),
     });
     history.push({ role: "assistant", content: res.content });
@@ -227,4 +227,96 @@ export async function recordScheduled(userId: string, schedule: Schedule, delive
   history.push({ role: "user", content: `[automated: "${schedule.label}" ran by ${schedule.channel} at ${at}]` });
   history.push({ role: "assistant", content: delivered });
   await updateUser(userId, { history });
+}
+
+// ---------------- phone calls ----------------
+
+export interface VoiceTurn {
+  /** What the caller just said. */
+  transcript: string;
+  /** Earlier turns of this call ("inbound" = the caller). */
+  recentHistory: Array<{ content: string; direction: string }>;
+  direction: string | undefined;
+}
+
+const HANGUP = "<hangup/>";
+const TEXT_THEM = /<text_them>([\s\S]*?)<\/text_them>/g;
+
+/** Make model output safe to speak: no markup, lists or links. */
+export function speakable(s: string): string {
+  return s
+    .replace(/https?:\/\/\S+/g, "the link")
+    .replace(/[*_#`>|~]/g, "")
+    .replace(/^\s*[-•]\s+/gm, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Split a model reply into what to say, what to text them, and whether to hang up. */
+export function parseVoiceReply(raw: string): { say: string; texts: string[]; hangup: boolean } {
+  const texts = [...raw.matchAll(TEXT_THEM)].map((m) => m[1]!.trim()).filter(Boolean);
+  const hangup = raw.includes(HANGUP);
+  const say = speakable(raw.replace(TEXT_THEM, " ").replaceAll(HANGUP, " "));
+  return { say, texts, hangup };
+}
+
+/**
+ * One turn of a live call with this user: same profile and tools as texting,
+ * answered for speech. Nothing is saved per turn; the transcript lands in
+ * their history when the call ends (recordCall).
+ */
+export async function voiceReply(user: User, turn: VoiceTurn): Promise<{ say: string; hangup: boolean }> {
+  const cfg = getConfig();
+  const callSoFar = turn.recentHistory
+    .slice(-30)
+    .map((h) => `${h.direction === "inbound" ? "them" : "you"}: ${h.content}`)
+    .join("\n");
+  const task =
+    `<phone_call direction="${turn.direction ?? "inbound"}">\n` +
+    `You're talking with them live on the phone. Everything you write is spoken aloud, so answer in one to three short, natural sentences: no lists, markdown, emoji, symbols or URLs. ` +
+    `Use your tools exactly as you would over text (log things, look things up, change schedules). ` +
+    `If they'd want a link, address or anything long, put it in <text_them>...</text_them> and it will be texted to them; say that you texted it. ` +
+    `When the conversation is over (they say bye, thanks that's all, etc.), say a short goodbye and end with ${HANGUP}.\n` +
+    (callSoFar ? `The call so far:\n${callSoFar}\n` : "The call just started.\n") +
+    `They just said: ${turn.transcript || "(nothing audible)"}\n</phone_call>`;
+  const history: BetaMessageParam[] = [
+    ...plainTurns(trimHistory(user.history ?? []).slice(-12)),
+    { role: "user", content: `${await profileFor(user)}\n\n${task}` },
+  ];
+  const raw = await runLoop(history, toolDefs(), { user }, { label: "call", effort: cfg.CLAUDE_VOICE_EFFORT });
+  const { say, texts, hangup } = parseVoiceReply(raw);
+  for (const t of texts) {
+    if (await sendText(user.phone, t)) await appendHistory(user.id, [{ role: "assistant", content: t }]);
+  }
+  return { say: say || "Sorry, could you say that again?", hangup };
+}
+
+/** Add turns to a user's saved transcript. */
+async function appendHistory(userId: string, turns: BetaMessageParam[]): Promise<void> {
+  const user = await getUser(userId);
+  if (!user) return;
+  await updateUser(userId, { history: [...(user.history ?? []), ...turns] });
+}
+
+/** When a call ends, keep what was said so later texts have the context. */
+export async function recordCall(
+  userId: string,
+  call: { direction: string | undefined; durationSeconds: number | undefined; summary: string | undefined; turns: Array<{ role: string; content: string }> },
+): Promise<void> {
+  const user = await getUser(userId);
+  if (!user) return;
+  const at = user.timezone ? formatLocal(new Date(), user.timezone) : new Date().toISOString();
+  const said = call.turns
+    .map((t) => `${t.role === "user" ? "them" : "you"}: ${t.content}`)
+    .join("\n")
+    .slice(-6000);
+  if (!said && !call.summary) return;
+  const mins = call.durationSeconds ? `, ${Math.max(1, Math.round(call.durationSeconds / 60))} min` : "";
+  await appendHistory(userId, [
+    {
+      role: "user",
+      content: `[phone call (${call.direction ?? "inbound"}${mins}) ended ${at}]\n${call.summary ? `Summary: ${call.summary}\n` : ""}${said}`,
+    },
+    { role: "assistant", content: "[call ended]" },
+  ]);
 }

@@ -1,7 +1,9 @@
 import { Hono } from "hono";
+import type { Context } from "hono";
+import { stream } from "hono/streaming";
 import { redact, sendText } from "../agentphone/client.js";
-import { parseAgentPhoneEvent, verifyAgentPhoneSignature } from "../agentphone/webhook.js";
-import { handleInbound } from "../agent/run.js";
+import { type InboundEvent as AgentPhoneEvent, parseAgentPhoneEvent, verifyAgentPhoneSignature } from "../agentphone/webhook.js";
+import { handleInbound, recordCall, voiceReply } from "../agent/run.js";
 import { getConfig } from "../config.js";
 import { dbReady } from "../db/index.js";
 import type { User } from "../db/schema.js";
@@ -60,6 +62,8 @@ webhooks.post("/webhooks/agentphone", async (c) => {
     return c.json({ error: "invalid json" }, 400);
   }
   const ev = parseAgentPhoneEvent(body);
+  if (ev.kind === "voice") return voiceTurn(c, ev);
+  if (ev.kind === "call_ended") return callEnded(c, ev);
   if (ev.kind !== "message") return c.json({ ignored: ev.kind === "ignore" ? ev.reason : ev.kind });
   if (!dbReady()) return c.json({ error: "database unavailable" }, 503);
   if (ev.messageId && !(await claimEvent(`msg:${ev.messageId}`))) return c.json({ ok: true, duplicate: true });
@@ -87,3 +91,73 @@ webhooks.post("/webhooks/agentphone", async (c) => {
   });
   return c.json({ ok: true });
 });
+
+// ---------------- phone calls ----------------
+
+const VOICE_BETA_LINE =
+  "Hi! This is a personal agent in private beta, and it only works for invited numbers right now. If someone shared it with you, ask them for an invite. Bye for now!";
+// AgentPhone drops a voice turn if no chunk arrives within its timeout
+// (30 s by default), so say something short while slow work runs.
+const FIRST_FILLER_MS = 2_500;
+const FILLER_EVERY_MS = 12_000;
+const GIVE_UP_MS = 50_000;
+
+/** Who the call is with: the caller on inbound calls, the callee on ours. */
+function callParty(ev: { direction: string | undefined; from: string | undefined; to: string | undefined }): string | undefined {
+  return ev.direction === "outbound" ? ev.to : ev.from;
+}
+
+/**
+ * One live turn of a call (AgentPhone voice webhook mode). Streams NDJSON:
+ * short interim fillers while the agent works, then the final line.
+ */
+async function voiceTurn(c: Context, ev: Extract<AgentPhoneEvent, { kind: "voice" }>) {
+  const say = (text: string, hangup = false) => c.json(hangup ? { text, hangup: true } : { text });
+  if (!dbReady()) return say("Sorry, I'm having trouble on my end right now. Try texting me instead.", true);
+  const phone = callParty(ev);
+  const user = phone ? await resolveUser(phone) : undefined;
+  if (!user) {
+    if (phone && (await joinWaitlist(phone, "(phone call)"))) log.info("uninvited caller added to waitlist", { who: redact(phone) });
+    return say(VOICE_BETA_LINE, true);
+  }
+
+  c.header("Content-Type", "application/x-ndjson");
+  return stream(c, async (s) => {
+    const line = (o: Record<string, unknown>) => s.write(`${JSON.stringify(o)}\n`);
+    const started = Date.now();
+    const work = voiceReply(user, ev).catch((err) => {
+      log.error("voice turn failed", { who: redact(user.phone), err: String(err).slice(0, 300) });
+      return { say: "Sorry, something went wrong on my end. Could you say that again?", hangup: false };
+    });
+    let fillers = 0;
+    for (;;) {
+      const wait = fillers === 0 ? FIRST_FILLER_MS : FILLER_EVERY_MS;
+      const done = await Promise.race([work.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), wait))]);
+      if (done) break;
+      if (Date.now() - started > GIVE_UP_MS) {
+        await line({ text: "This is taking longer than I'd like. I'll text you the answer as soon as I have it." });
+        // Finish in the background and text the result instead.
+        void work.then(async (r) => {
+          if (r.say) await sendText(user.phone, r.say);
+        });
+        return;
+      }
+      await line({ text: fillers === 0 ? "One sec." : "Still on it.", interim: true });
+      fillers++;
+    }
+    const r = await work;
+    await line(r.hangup ? { text: r.say, hangup: true } : { text: r.say });
+    log.info("voice turn", { who: redact(user.phone), ms: Date.now() - started, hangup: r.hangup });
+  });
+}
+
+/** Save what was said on a call (ours or theirs) into the user's history. */
+async function callEnded(c: Context, ev: Extract<AgentPhoneEvent, { kind: "call_ended" }>) {
+  if (!dbReady()) return c.json({ error: "database unavailable" }, 503);
+  if (ev.callId && !(await claimEvent(`call_ended:${ev.callId}`))) return c.json({ ok: true, duplicate: true });
+  const phone = callParty(ev);
+  const user = phone ? await findUserByPhone(phone) : undefined;
+  if (!user) return c.json({ ok: true, ignored: "not a user" });
+  void enqueue(user.phone, () => recordCall(user.id, ev));
+  return c.json({ ok: true });
+}
