@@ -33,13 +33,13 @@ export function privacyHtml(opts: { contactEmail: string; agentNumber: string })
 
 <h2>What we collect</h2>
 <ul>
-  <li><b>Your phone number and messages.</b> This includes texts and photos you send, the agent's replies, and the conversation history needed to continue a conversation.</li>
+  <li><b>Your phone number and messages.</b> This includes texts, photos and PDFs you send, the agent's replies, and the conversation history needed to continue a conversation.</li>
   <li><b>What you tell the agent to remember.</b> This includes your name, timezone, settings, goals and targets, standing instructions, schedules, and the entries you log (for example meals with nutrition estimates, workouts, or items you own).</li>
   <li><b>Data from services you connect</b>, and only after you explicitly connect them:
     <ul>
       <li><b>Whoop</b>: your profile, body measurements, recovery, sleep, cycles (strain) and workouts, read through Whoop's API with the permissions you approve.</li>
       <li><b>Apple Health</b>: the health metrics and workouts that you choose to export from your iPhone to your private upload link.</li>
-      <li><b>Gmail</b> (read-only): the agent searches and reads your email <em>when it needs to</em>, for example to find action items for your briefings or to answer your questions. Email isn't copied into our database. Only what the agent quotes back to you in a reply becomes part of your conversation history.</li>
+      <li><b>Gmail</b> (read-only): the agent searches and reads your email <em>when it needs to</em>, for example to find action items for your briefings or to answer your questions. Email isn't copied into our database. Only what the agent quotes back to you in a reply becomes part of your conversation history, plus any attachment (a PDF or image) it opens for you, which is stored like a photo you sent so it can read it and give you a link to it.</li>
       <li><b>Notion</b>: the agent <em>writes</em> the things you track into a "Personal Agent" page and databases in your workspace, and only touches the pages you share with it.</li>
     </ul>
   </li>
@@ -72,14 +72,14 @@ export function privacyHtml(opts: { contactEmail: string; agentNumber: string })
   <li>Data is stored in a managed Postgres database and is always sent over encrypted (HTTPS) connections.</li>
   <li>Access tokens for connected services are encrypted at rest. Incoming webhooks are verified with signatures.</li>
   <li>Each user's data is kept separate, and one user can't access another's.</li>
-  <li>Photos are stored at private, unguessable links so the AI model can view them.</li>
+  <li>Photos and documents (PDFs you send or email attachments the agent opens) are stored at private, unguessable links so the AI model can view them.</li>
 </ul>
 
 <h2>Retention and deletion</h2>
 <ul>
   <li>Your data is kept until you delete it.</li>
   <li>You can ask the agent to delete any individual entry, setting, instruction or schedule at any time.</li>
-  <li>Text <b>"delete all my data"</b> to permanently delete your account and everything in it. This includes your profile, history, entries, photos and connections. The agent will ask you to confirm first.</li>
+  <li>Text <b>"delete all my data"</b> to permanently delete your account and everything in it. This includes your profile, history, entries, photos, documents and connections. The agent will ask you to confirm first.</li>
   <li>Disconnecting a service stops new data from it and deletes our stored access to it. You can also revoke access from that service directly, for example in the Whoop app, your Google Account permissions, or Notion's connections settings. Pages already written to your Notion stay there until you delete them.</li>
   <li>Copies of the text messages themselves may also be kept by AgentPhone and your mobile carrier under their own policies.</li>
 </ul>

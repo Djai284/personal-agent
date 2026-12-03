@@ -80,11 +80,14 @@ webhooks.post("/webhooks/agentphone", async (c) => {
   void enqueue(ev.from, async () => {
     // Re-read inside the queue: an earlier queued turn may have changed history.
     const fresh = (await findUserByPhone(ev.from)) ?? user;
-    const photos = ev.mediaUrls.length ? await ingestInbound(fresh.id, ev.mediaUrls) : [];
+    const { photos, documents } = ev.mediaUrls.length
+      ? await ingestInbound(fresh.id, ev.mediaUrls)
+      : { photos: [], documents: [] };
     await handleInbound(fresh, {
       text: ev.text,
       photos,
-      unreadableAttachments: ev.mediaUrls.length - photos.length,
+      documents,
+      unreadableAttachments: ev.mediaUrls.length - photos.length - documents.length,
       channel: ev.channel,
       conversationId: ev.conversationId,
     });
