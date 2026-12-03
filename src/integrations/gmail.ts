@@ -7,7 +7,7 @@ import { accessTokenFor, createState, saveConnection, type StoredTokens } from "
 
 /**
  * Personal Gmail, read-only. Nothing is copied into our database: the agent
- * searches and reads on demand. One connection row per inbox, with provider
+ * searches and reads on demand (attachments it opens are stored like photos). One connection row per inbox, with provider
  * "gmail:<address>", so a user can link several.
  */
 
@@ -91,7 +91,14 @@ async function gmail<T>(userId: string, email: string, path: string): Promise<T>
 }
 
 interface Header { name: string; value: string }
-interface Part { mimeType?: string; body?: { data?: string }; parts?: Part[]; headers?: Header[] }
+interface Part {
+  partId?: string;
+  mimeType?: string;
+  filename?: string;
+  body?: { data?: string; attachmentId?: string; size?: number };
+  parts?: Part[];
+  headers?: Header[];
+}
 interface Message { id: string; threadId: string; snippet?: string; labelIds?: string[]; internalDate?: string; payload?: Part }
 
 const header = (m: Message, name: string) =>
@@ -177,9 +184,41 @@ export function messageText(p: Part | undefined): string {
     .trim();
 }
 
+export interface AttachmentInfo {
+  /** Gmail's part id ("1", "0.2"): stable, unlike attachmentId. */
+  part_id: string;
+  filename: string;
+  mime_type: string;
+  size: number;
+}
+
+/** Every named file in a message (inline images without a filename are skipped). */
+export function listAttachments(p: Part | undefined): AttachmentInfo[] {
+  const out: AttachmentInfo[] = [];
+  const walk = (x: Part) => {
+    if (x.filename && x.partId !== undefined && (x.body?.attachmentId || x.body?.data)) {
+      out.push({ part_id: x.partId, filename: x.filename, mime_type: x.mimeType ?? "", size: x.body?.size ?? 0 });
+    }
+    x.parts?.forEach(walk);
+  };
+  if (p) walk(p);
+  return out;
+}
+
+function findPart(p: Part | undefined, partId: string): Part | undefined {
+  if (!p) return undefined;
+  if (p.partId === partId) return p;
+  for (const c of p.parts ?? []) {
+    const f = findPart(c, partId);
+    if (f) return f;
+  }
+  return undefined;
+}
+
 export async function readEmail(userId: string, account: string, id: string) {
   const m = await gmail<Message>(userId, account.toLowerCase(), `/messages/${encodeURIComponent(id)}?format=full`);
   const body = messageText(m.payload);
+  const attachments = listAttachments(m.payload);
   return {
     account,
     id: m.id,
@@ -188,7 +227,35 @@ export async function readEmail(userId: string, account: string, id: string) {
     subject: header(m, "Subject"),
     date: header(m, "Date"),
     body: body.length > 8000 ? `${body.slice(0, 8000)}\n…(truncated)` : body,
+    ...(attachments.length ? { attachments } : {}),
   };
+}
+
+const MAX_ATTACHMENT = 25 * 1024 * 1024;
+
+/** Download one attachment's bytes by part id. */
+export async function fetchAttachment(
+  userId: string,
+  account: string,
+  id: string,
+  partId: string,
+): Promise<{ filename: string; mimeType: string; bytes: Buffer } | { error: string }> {
+  const acct = account.toLowerCase();
+  const m = await gmail<Message>(userId, acct, `/messages/${encodeURIComponent(id)}?format=full`);
+  const part = findPart(m.payload, partId);
+  if (!part?.filename) return { error: "no attachment with that part_id; use read_email to list them" };
+  if ((part.body?.size ?? 0) > MAX_ATTACHMENT) return { error: "attachment is too large to open" };
+  let data = part.body?.data;
+  if (!data && part.body?.attachmentId) {
+    const a = await gmail<{ data?: string }>(
+      userId,
+      acct,
+      `/messages/${encodeURIComponent(id)}/attachments/${encodeURIComponent(part.body.attachmentId)}`,
+    );
+    data = a.data;
+  }
+  if (!data) return { error: "attachment has no content" };
+  return { filename: part.filename, mimeType: part.mimeType ?? "", bytes: Buffer.from(data, "base64url") };
 }
 
 export async function disconnectGmail(userId: string, account: string): Promise<boolean> {

@@ -14,7 +14,7 @@ import { log } from "../log.js";
 import { getSettings, getUser, listInstructions, listSchedules, updateUser } from "../users.js";
 import { formatLocal } from "../schedule/time.js";
 import { renderProfile, SYSTEM_PROMPT } from "./prompt.js";
-import { readOnlyToolDefs, runTool, toolDefs, type ToolContext } from "./tools.js";
+import { readOnlyToolDefs, runTool, toolDefs, toolResultContent, type ToolContext } from "./tools.js";
 
 let anthropic: Anthropic | undefined;
 function claude(): Anthropic {
@@ -109,7 +109,7 @@ async function runLoop(
       if (b.type !== "tool_use") continue;
       const out = await runTool(b.name, b.input, ctx, opts.readOnly);
       log.info("tool", { who: redact(ctx.user.phone), tool: b.name, ok: out.ok });
-      results.push({ type: "tool_result", tool_use_id: b.id, content: JSON.stringify(out), is_error: !out.ok });
+      results.push({ type: "tool_result", tool_use_id: b.id, content: toolResultContent(out), is_error: !out.ok });
     }
     history.push({ role: "user", content: results });
   }
@@ -120,7 +120,9 @@ export interface Inbound {
   text: string;
   /** Stored /media URLs of photos in this message. */
   photos?: string[];
-  /** Attachments we couldn't read (video, unsupported formats). */
+  /** Stored /media URLs of PDFs in this message. */
+  documents?: string[];
+  /** Attachments we couldn't read (video, other file types). */
   unreadableAttachments?: number;
   channel?: string | undefined;
   conversationId?: string | undefined;
@@ -133,17 +135,22 @@ export async function handleInbound(user: User, msg: Inbound): Promise<void> {
   void showTyping(msg.conversationId ?? user.conversationId);
   try {
     const photos = msg.photos ?? [];
-    const ctx: ToolContext = { user, photos };
+    const documents = msg.documents ?? [];
+    // Copies: tools add files they open this turn (e.g. email attachments).
+    const ctx: ToolContext = { user, photos: [...photos], documents: [...documents] };
     const history = trimHistory(user.history ?? []);
     let text = msg.text.slice(0, MAX_INBOUND_CHARS);
     if (photos.length) text = `${text}\n\n[sent ${photos.length} photo${photos.length > 1 ? "s" : ""}]`.trim();
+    if (documents.length) text = `${text}\n\n[sent ${documents.length} PDF${documents.length > 1 ? "s" : ""}]`.trim();
     if (msg.unreadableAttachments) text = `${text}\n\n[also sent ${msg.unreadableAttachments} attachment(s) you can't open]`.trim();
     const profile = await profileFor(user);
     const content: BetaContentBlockParam[] = [
       ...photos.map((url) => ({ type: "image" as const, source: { type: "url" as const, url } })),
+      ...documents.map((url) => ({ type: "document" as const, source: { type: "url" as const, url } })),
       { type: "text", text: `${profile}\n\n${text || "(empty message)"}` },
     ];
-    history.push({ role: "user", content: photos.length ? content : `${profile}\n\n${text || "(empty message)"}` });
+    const hasFiles = photos.length + documents.length > 0;
+    history.push({ role: "user", content: hasFiles ? content : `${profile}\n\n${text || "(empty message)"}` });
 
     let reply = await runLoop(history, toolDefs(), ctx, { label: "chat" });
     // Ending on a tool round would leave the transcript unanswerable next turn.

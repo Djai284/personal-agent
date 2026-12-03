@@ -8,6 +8,8 @@ import { media } from "./db/schema.js";
 import { log } from "./log.js";
 
 const MAX_DOWNLOAD = 25 * 1024 * 1024;
+// Claude reads PDFs up to 32 MB per request; leave room for the rest of the turn.
+const MAX_PDF = 20 * 1024 * 1024;
 // Claude downsizes anything bigger than ~1568px on the long side anyway.
 const MAX_EDGE = 1568;
 
@@ -19,6 +21,10 @@ export function sniffImageType(b: Buffer): "jpeg" | "png" | "gif" | "webp" | "he
   if (b.subarray(0, 4).toString("latin1") === "RIFF" && b.subarray(8, 12).toString("latin1") === "WEBP") return "webp";
   if (/^ftyp(heic|heix|hevc|mif1|msf1)/.test(b.subarray(4, 12).toString("latin1"))) return "heic";
   return undefined;
+}
+
+export function isPdf(b: Buffer): boolean {
+  return b.length >= 5 && b.subarray(0, 5).toString("latin1") === "%PDF-";
 }
 
 /** Any phone photo → upright JPEG, long edge ≤ 1568px. Undefined if it isn't an image. */
@@ -76,11 +82,29 @@ export async function fetchInboundMedia(url: string): Promise<Buffer | undefined
   }
 }
 
-/** Store a JPEG for a user; returns its public (unguessable) URL. */
-export async function saveMedia(userId: string, jpeg: Buffer): Promise<string> {
+/** Store a file for a user; returns its public (unguessable) URL. */
+export async function saveMedia(userId: string, bytes: Buffer, contentType = "image/jpeg"): Promise<string> {
   const token = randomBytes(18).toString("base64url");
-  await db().insert(media).values({ userId, token, contentType: "image/jpeg", bytes: jpeg });
+  await db().insert(media).values({ userId, token, contentType, bytes });
   return `${publicBaseUrl()}/media/${token}`;
+}
+
+export interface StoredFile {
+  kind: "photo" | "pdf";
+  url: string;
+}
+
+/**
+ * Store a file Claude can read: PDFs as-is, images as normalized JPEGs.
+ * Undefined for anything else (or a PDF too big to read).
+ */
+export async function storeReadable(userId: string, raw: Buffer): Promise<StoredFile | undefined> {
+  if (isPdf(raw)) {
+    if (raw.length > MAX_PDF) return undefined;
+    return { kind: "pdf", url: await saveMedia(userId, raw, "application/pdf") };
+  }
+  const jpeg = await normalizeImage(raw);
+  return jpeg ? { kind: "photo", url: await saveMedia(userId, jpeg) } : undefined;
 }
 
 export async function loadMedia(token: string): Promise<{ contentType: string; bytes: Buffer } | undefined> {
@@ -89,18 +113,19 @@ export async function loadMedia(token: string): Promise<{ contentType: string; b
   return m ? { contentType: m.contentType, bytes: m.bytes } : undefined;
 }
 
-/** Inbound photos → stored JPEG URLs (unreadable attachments are skipped). */
-export async function ingestInbound(userId: string, urls: string[]): Promise<string[]> {
-  const out: string[] = [];
+/** Inbound photos and PDFs → stored URLs (unreadable attachments are skipped). */
+export async function ingestInbound(userId: string, urls: string[]): Promise<{ photos: string[]; documents: string[] }> {
+  const photos: string[] = [];
+  const documents: string[] = [];
   for (const url of urls.slice(0, 4)) {
     const raw = await fetchInboundMedia(url);
     if (!raw) continue;
     try {
-      const jpeg = await normalizeImage(raw);
-      if (jpeg) out.push(await saveMedia(userId, jpeg));
+      const f = await storeReadable(userId, raw);
+      if (f) (f.kind === "pdf" ? documents : photos).push(f.url);
     } catch (err) {
-      log.warn("image processing failed", { err: String(err).slice(0, 200) });
+      log.warn("attachment processing failed", { err: String(err).slice(0, 200) });
     }
   }
-  return out;
+  return { photos, documents };
 }
