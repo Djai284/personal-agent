@@ -187,6 +187,29 @@ export const oauthStates = pgTable("oauth_states", {
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 });
 
+/**
+ * Calls the agent placed (to the user, or to someone else for them). Voice
+ * webhooks look the call up by id to know whose call it is and what it's for.
+ */
+export const calls = pgTable(
+  "calls",
+  {
+    // AgentPhone's call id.
+    id: text("id").primaryKey(),
+    userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    toNumber: text("to_number").notNull(),
+    // self: calling the user. other: calling someone else on their behalf.
+    target: text("target").notNull(),
+    // Who's being called, e.g. "Luigi's" (empty when calling the user).
+    toName: text("to_name").notNull().default(""),
+    // What the call is for and what may be shared, in the agent's words.
+    purpose: text("purpose").notNull().default(""),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("calls_user_time_idx").on(t.userId, t.createdAt)],
+);
+
 /** Webhook dedupe: AgentPhone retries, a retry must not run a turn twice. */
 /** Numbers an admin has invited to the beta (when OPEN_SIGNUPS is off). */
 export const invites = pgTable("invites", {
@@ -212,3 +235,4 @@ export type Schedule = typeof schedules.$inferSelect;
 export type Instruction = typeof userInstructions.$inferSelect;
 export type Collection = typeof collections.$inferSelect;
 export type Entry = typeof entries.$inferSelect;
+export type Call = typeof calls.$inferSelect;

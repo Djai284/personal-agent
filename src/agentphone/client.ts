@@ -50,20 +50,32 @@ export async function showTyping(conversationId: string | null | undefined): Pro
   }
 }
 
-/** Place an outbound call where the hosted AI follows `systemPrompt`. */
-export async function placeCall(to: string, systemPrompt: string, initialGreeting: string): Promise<string | undefined> {
+let callOverride: ((to: string, initialGreeting: string) => Promise<{ id: string } | { error: string }>) | undefined;
+
+/** Tests: capture instead of calling. */
+export function overrideCaller(fn: typeof callOverride): void {
+  callOverride = fn;
+}
+
+/**
+ * Place an outbound call. No systemPrompt on purpose: with one, AgentPhone's
+ * built-in LLM runs the call and our agent (and its tools) never hears it.
+ * Without it, every turn comes back to our webhook like an inbound call.
+ */
+export async function placeCall(to: string, initialGreeting: string): Promise<{ id: string } | { error: string }> {
+  if (callOverride) return callOverride(to, initialGreeting);
   const cfg = getConfig();
   try {
     const call = await api<{ id: string }>("/v1/calls", {
       agentId: cfg.AGENTPHONE_AGENT_ID,
       toNumber: to,
-      systemPrompt,
       initialGreeting,
+      ...(cfg.AGENTPHONE_NUMBER_ID ? { fromNumberId: cfg.AGENTPHONE_NUMBER_ID } : {}),
     });
-    return call.id;
+    return { id: call.id };
   } catch (err) {
     log.warn("call failed", { to: redact(to), err: String(err).slice(0, 300) });
-    return undefined;
+    return { error: String(err).replace(/^Error: /, "").slice(0, 300) };
   }
 }
 

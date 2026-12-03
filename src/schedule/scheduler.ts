@@ -1,5 +1,6 @@
 import { and, eq, isNotNull, lte } from "drizzle-orm";
-import { placeCall, redact, sendText } from "../agentphone/client.js";
+import { redact, sendText } from "../agentphone/client.js";
+import { startCall } from "../calls.js";
 import { composeScheduled, isSkip, recordScheduled } from "../agent/run.js";
 import { db } from "../db/index.js";
 import { type Schedule, schedules, users } from "../db/schema.js";
@@ -56,16 +57,18 @@ async function runSchedule(schedule: Schedule): Promise<void> {
     return;
   }
   if (schedule.channel === "call") {
-    const name = user.name ? ` ${user.name}` : "";
-    const prompt =
-      `You are${name ? `${name}'s` : " the user's"} personal agent, calling them for their "${schedule.label}". ` +
-      `Deliver this naturally and conversationally:\n\n${message}\n\n` +
-      (schedule.instructions ? `They asked for this call to: ${schedule.instructions}\n` : "") +
-      `Answer any quick questions about it. Keep turns short. Never read code or URLs aloud. ` +
-      `When they say goodbye, say one short warm line and invoke end_call in the same turn.`;
-    const callId = await placeCall(user.phone, prompt, `Hey${name}, it's your ${schedule.label.toLowerCase()}.`);
-    log.info("scheduled call", { who: redact(user.phone), schedule: schedule.id, placed: !!callId });
-    if (callId) await recordScheduled(user.id, schedule, message);
+    // The user's own agent takes the call (with its tools), so "call me back
+    // at 8" said on the call becomes a real schedule.
+    const first = user.name?.split(" ")[0];
+    const r = await startCall(user, {
+      to: user.phone,
+      greeting: `Hey${first ? ` ${first}` : ""}, it's your ${schedule.label.toLowerCase()}.`,
+      purpose:
+        `Their "${schedule.label}" schedule. Deliver this naturally and conversationally:\n${message}` +
+        (schedule.instructions ? `\nThey asked for this call to: ${schedule.instructions}` : ""),
+    });
+    log.info("scheduled call", { who: redact(user.phone), schedule: schedule.id, placed: r.ok });
+    if (r.ok) await recordScheduled(user.id, schedule, message);
     return;
   }
   const ok = await sendText(user.phone, message);

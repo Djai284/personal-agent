@@ -3,14 +3,15 @@ import type { Context } from "hono";
 import { stream } from "hono/streaming";
 import { redact, sendText } from "../agentphone/client.js";
 import { type InboundEvent as AgentPhoneEvent, parseAgentPhoneEvent, verifyAgentPhoneSignature } from "../agentphone/webhook.js";
-import { handleInbound, recordCall, voiceReply } from "../agent/run.js";
+import { handleInbound, recordCall, reportCall, voiceReply, voiceReplyForOther } from "../agent/run.js";
+import { getCall, markCallEnded } from "../calls.js";
 import { getConfig } from "../config.js";
 import { dbReady } from "../db/index.js";
 import type { User } from "../db/schema.js";
 import { log } from "../log.js";
 import { ingestInbound } from "../media.js";
 import { enqueue } from "../queue.js";
-import { claimEvent, createUser, findUserByPhone, isInvited, joinWaitlist } from "../users.js";
+import { claimEvent, createUser, findUserByPhone, getUser, isInvited, joinWaitlist } from "../users.js";
 
 export const webhooks = new Hono();
 
@@ -117,8 +118,12 @@ function callParty(ev: { direction: string | undefined; from: string | undefined
 async function voiceTurn(c: Context, ev: Extract<AgentPhoneEvent, { kind: "voice" }>) {
   const say = (text: string, hangup = false) => c.json(hangup ? { text, hangup: true } : { text });
   if (!dbReady()) return say("Sorry, I'm having trouble on my end right now. Try texting me instead.", true);
+  // A call we placed: we know whose it is and why, whoever picked up.
+  const placed = await getCall(ev.callId);
+  const owner = placed ? await getUser(placed.userId) : undefined;
+  if (placed && !owner) return say("Sorry, I have to go. Goodbye.", true);
   const phone = callParty(ev);
-  const user = phone ? await resolveUser(phone) : undefined;
+  const user = owner ?? (phone ? await resolveUser(phone) : undefined);
   if (!user) {
     if (phone && (await joinWaitlist(phone, "(phone call)"))) log.info("uninvited caller added to waitlist", { who: redact(phone) });
     return say(VOICE_BETA_LINE, true);
@@ -128,7 +133,7 @@ async function voiceTurn(c: Context, ev: Extract<AgentPhoneEvent, { kind: "voice
   return stream(c, async (s) => {
     const line = (o: Record<string, unknown>) => s.write(`${JSON.stringify(o)}\n`);
     const started = Date.now();
-    const work = voiceReply(user, ev).catch((err) => {
+    const work = (placed?.target === "other" ? voiceReplyForOther(user, placed, ev) : voiceReply(user, ev, placed)).catch((err) => {
       log.error("voice turn failed", { who: redact(user.phone), err: String(err).slice(0, 300) });
       return { say: "Sorry, something went wrong on my end. Could you say that again?", hangup: false };
     });
@@ -138,6 +143,10 @@ async function voiceTurn(c: Context, ev: Extract<AgentPhoneEvent, { kind: "voice
       const done = await Promise.race([work.then(() => true), new Promise<false>((r) => setTimeout(() => r(false), wait))]);
       if (done) break;
       if (Date.now() - started > GIVE_UP_MS) {
+        if (placed?.target === "other") {
+          await line({ text: "Sorry, I'm having trouble on my end. We'll call back another time. Goodbye.", hangup: true });
+          return;
+        }
         await line({ text: "This is taking longer than I'd like. I'll text you the answer as soon as I have it." });
         // Finish in the background and text the result instead.
         void work.then(async (r) => {
@@ -158,6 +167,18 @@ async function voiceTurn(c: Context, ev: Extract<AgentPhoneEvent, { kind: "voice
 async function callEnded(c: Context, ev: Extract<AgentPhoneEvent, { kind: "call_ended" }>) {
   if (!dbReady()) return c.json({ error: "database unavailable" }, 503);
   if (ev.callId && !(await claimEvent(`call_ended:${ev.callId}`))) return c.json({ ok: true, duplicate: true });
+  const placed = await getCall(ev.callId);
+  if (placed) {
+    await markCallEnded(placed.id);
+    const owner = await getUser(placed.userId);
+    if (!owner) return c.json({ ok: true, ignored: "owner gone" });
+    if (placed.target === "other") {
+      void enqueue(owner.phone, () => reportCall(owner.id, placed, ev));
+      return c.json({ ok: true });
+    }
+    void enqueue(owner.phone, () => recordCall(owner.id, ev));
+    return c.json({ ok: true });
+  }
   const phone = callParty(ev);
   const user = phone ? await findUserByPhone(phone) : undefined;
   if (!user) return c.json({ ok: true, ignored: "not a user" });

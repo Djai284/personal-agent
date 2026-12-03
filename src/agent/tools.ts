@@ -17,6 +17,7 @@ import { disconnectNotion, notionConfigured, notionConnectLink, syncNotion, tras
 import { getConfig } from "../config.js";
 import { db } from "../db/index.js";
 import { connections } from "../db/schema.js";
+import { startCall } from "../calls.js";
 import { and, eq } from "drizzle-orm";
 import {
   addEntry,
@@ -290,6 +291,46 @@ const TOOLS = [
         when?.at,
       );
       return { ok: true, id: s.id, one_off: !!s.runOn, runs_at: s.nextRunAt ? formatLocal(s.nextRunAt, tz) : null };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "call_tool",
+      description:
+        "Place a phone call right now. To call the user (\"call me now\"), pass their own number from the profile: you'll then be on the call with them, with your tools. " +
+        "To call someone else for them (book a reservation, ask a store's hours, reschedule an appointment), pass that number; look a business's number up with web_search if they didn't give it. " +
+        "On those calls a separate phone assistant talks for them: it only knows what you put in purpose, has no tools and can't see their data. So purpose must hold the goal and every detail it may share " +
+        "(their name, a callback number if they're OK with sharing it, date, time, party size, acceptable alternatives, anything to avoid). " +
+        "Only call other numbers the user asked you to call; if the request is missing something that matters (date, time, party size), ask first. " +
+        "You'll get the transcript when the call ends and will text them the result, so after placing it just tell them you're calling. " +
+        "To call the user later, use create_schedule with channel call instead.",
+      input_schema: {
+        type: "object",
+        properties: {
+          to_number: { type: "string", description: "the number to call: the user's own, or someone else's (any format; include the country code outside the US)" },
+          to_name: { type: "string", description: "who you're calling when it isn't the user, e.g. \"Luigi's Trattoria\"" },
+          purpose: {
+            type: "string",
+            description: "what the call is for. For someone else: the goal plus every detail the phone assistant may share. For the user: what to tell or ask them.",
+          },
+        },
+        required: ["to_number", "purpose"],
+      },
+    },
+    schema: z.object({
+      to_number: z.string(),
+      to_name: z.string().trim().max(80).optional(),
+      purpose: z.string().trim().min(1).max(4000),
+    }),
+    async run(input, ctx) {
+      const to = normalizePhone(input.to_number);
+      if (!to) return { ok: false, error: `${input.to_number} doesn't look like a phone number; include the country code if it's not US` };
+      const self = to === ctx.user.phone;
+      if (!self && !input.to_name) return { ok: false, error: "give to_name: who you're calling" };
+      const r = await startCall(ctx.user, { to, purpose: input.purpose, ...(input.to_name ? { toName: input.to_name } : {}) });
+      if (!r.ok) return { ok: false, error: `call didn't go through: ${r.error}` };
+      return { ok: true, calling: self ? "the user" : `${input.to_name} (${to})`, call_id: r.call.id };
     },
   }),
 
