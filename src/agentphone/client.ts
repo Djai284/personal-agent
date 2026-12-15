@@ -58,6 +58,12 @@ export function overrideCaller(fn: typeof callOverride): void {
 }
 
 /**
+ * How long a call rings before AgentPhone gives up. Its default (30s) is too
+ * short for busy businesses: restaurants at dinner often take longer to pick up.
+ */
+export const RING_TIMEOUT_SECONDS = 60;
+
+/**
  * Place an outbound call. No systemPrompt on purpose: with one, AgentPhone's
  * built-in LLM runs the call and our agent (and its tools) never hears it.
  * Without it, every turn comes back to our webhook like an inbound call.
@@ -70,6 +76,7 @@ export async function placeCall(to: string, initialGreeting: string): Promise<{ 
       agentId: cfg.AGENTPHONE_AGENT_ID,
       toNumber: to,
       initialGreeting,
+      ringTimeoutSeconds: RING_TIMEOUT_SECONDS,
       ...(cfg.AGENTPHONE_NUMBER_ID ? { fromNumberId: cfg.AGENTPHONE_NUMBER_ID } : {}),
     });
     return { id: call.id };
