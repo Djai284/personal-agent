@@ -17,6 +17,7 @@ export default defineConfig({
       GOOGLE_CLIENT_SECRET: "g-secret",
       NOTION_CLIENT_ID: "n-id",
       NOTION_CLIENT_SECRET: "n-secret",
+      GOOGLE_MAPS_API_KEY: "maps-key",
       NOTION_MIN_GAP_MS: "0",
     },
   },

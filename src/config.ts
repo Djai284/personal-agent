@@ -40,6 +40,8 @@ const EnvSchema = z.object({
   GOOGLE_CLIENT_SECRET: z.string().default(""),
   NOTION_CLIENT_ID: z.string().default(""),
   NOTION_CLIENT_SECRET: z.string().default(""),
+  // Places API (New): lookup_place reads Google Maps links and finds businesses' numbers.
+  GOOGLE_MAPS_API_KEY: z.string().default(""),
 
   // Shown on /privacy.
   PRIVACY_CONTACT_EMAIL: z.string().default(""),
