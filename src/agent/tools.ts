@@ -13,6 +13,7 @@ import {
   searchEmail,
 } from "../integrations/gmail.js";
 import { storeReadable, type StoredFile } from "../media.js";
+import { isMapsUrl, lookupMapsLink, placesConfigured, searchPlaces } from "../integrations/places.js";
 import { disconnectNotion, notionConfigured, notionConnectLink, syncNotion, trashNotionPage } from "../integrations/notion.js";
 import { getConfig } from "../config.js";
 import { db } from "../db/index.js";
@@ -299,7 +300,7 @@ const TOOLS = [
       name: "call_tool",
       description:
         "Place a phone call right now. To call the user (\"call me now\"), pass their own number from the profile: you'll then be on the call with them, with your tools. " +
-        "To call someone else for them (book a reservation, ask a store's hours, reschedule an appointment), pass that number; look a business's number up with web_search if they didn't give it. " +
+        "To call someone else for them (book a reservation, ask a store's hours, reschedule an appointment), pass that number; look a business's number up with lookup_place if they didn't give it (pass the Google Maps link if they sent one). " +
         "On those calls a separate phone assistant talks for them: it only knows what you put in purpose, has no tools and can't see their data. So purpose must hold the goal and every detail it may share " +
         "(their name, a callback number if they're OK with sharing it, date, time, party size, acceptable alternatives, anything to avoid). " +
         "Only call other numbers the user asked you to call; if the request is missing something that matters (date, time, party size), ask first. " +
@@ -331,6 +332,42 @@ const TOOLS = [
       const r = await startCall(ctx.user, { to, purpose: input.purpose, ...(input.to_name ? { toName: input.to_name } : {}) });
       if (!r.ok) return { ok: false, error: `call didn't go through: ${r.error}` };
       return { ok: true, calling: self ? "the user" : `${input.to_name} (${to})`, call_id: r.call.id };
+    },
+  }),
+
+  tool({
+    def: {
+      name: "lookup_place",
+      description:
+        "Look up a business or place on Google Maps: name, address, phone number, website, hours. " +
+        "Use it whenever they send a Google Maps link (maps.app.goo.gl, google.com/maps, goo.gl/maps): web_fetch can't read those pages. " +
+        "Also use it to find a business's phone number before calling (pass query, with the neighborhood or city if you know it). " +
+        "With a query you may get a few matches; if it's unclear which one they mean, ask.",
+      input_schema: {
+        type: "object",
+        properties: {
+          maps_url: { type: "string", description: "a Google Maps link they sent, exactly as sent" },
+          query: { type: "string", description: "what to search for when there's no link, e.g. \"Joe's Shanghai Chinatown NYC\"" },
+        },
+      },
+    },
+    schema: z
+      .object({
+        maps_url: z.string().trim().optional(),
+        query: z.string().trim().min(1).max(200).optional(),
+      })
+      .refine((v) => v.maps_url || v.query, "give maps_url or query"),
+    async run(input) {
+      if (!placesConfigured()) return { ok: false, error: "place lookup isn't set up on this server (no GOOGLE_MAPS_API_KEY); use web_search instead" };
+      if (input.maps_url) {
+        if (!isMapsUrl(input.maps_url)) return { ok: false, error: `${input.maps_url} isn't a Google Maps link` };
+        const r = await lookupMapsLink(input.maps_url);
+        if (!r.places.length) return { ok: false, error: "Google found no place for that link" };
+        return { ok: true, ...r };
+      }
+      const places = await searchPlaces(input.query!);
+      if (!places.length) return { ok: false, error: `no places found for "${input.query}"` };
+      return { ok: true, places };
     },
   }),
 
@@ -902,7 +939,7 @@ const webTools = (): BetaToolUnion[] => (getConfig().WEB_TOOLS ? WEB_TOOL_DEFS :
 export const toolDefs = (): BetaToolUnion[] => [...TOOLS.map((t) => t.def), ...webTools()];
 
 /** What scheduled runs may use: read-only lookups (the web tools are read-only too). */
-const READ_ONLY = new Set(["find_entries", "summarize_entries", "search_email", "read_email"]);
+const READ_ONLY = new Set(["find_entries", "summarize_entries", "search_email", "read_email", "lookup_place"]);
 export const readOnlyToolDefs = (): BetaToolUnion[] => [
   ...TOOLS.filter((t) => READ_ONLY.has(t.def.name)).map((t) => t.def),
   ...webTools(),
