@@ -1,16 +1,16 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { stream } from "hono/streaming";
-import { redact, sendText } from "../agentphone/client.js";
+import { redact, sendText, showTyping } from "../agentphone/client.js";
 import { type InboundEvent as AgentPhoneEvent, parseAgentPhoneEvent, verifyAgentPhoneSignature } from "../agentphone/webhook.js";
-import { handleInbound, recordCall, reportCall, voiceReply, voiceReplyForOther } from "../agent/run.js";
+import { handleInbound, type Inbound, recordCall, reportCall, voiceReply, voiceReplyForOther } from "../agent/run.js";
 import { getCall, markCallEnded } from "../calls.js";
 import { getConfig } from "../config.js";
 import { dbReady } from "../db/index.js";
 import type { User } from "../db/schema.js";
 import { log } from "../log.js";
 import { ingestInbound } from "../media.js";
-import { enqueue } from "../queue.js";
+import { batch, enqueue } from "../queue.js";
 import { claimEvent, createUser, findUserByPhone, getUser, isInvited, joinWaitlist } from "../users.js";
 
 export const webhooks = new Hono();
@@ -78,23 +78,55 @@ webhooks.post("/webhooks/agentphone", async (c) => {
     }
     return c.json({ ok: true, ignored: "not invited" });
   }
-  void enqueue(ev.from, async () => {
+  // Typing bubble straight away, so the quiet wait doesn't look like silence.
+  void showTyping(ev.conversationId ?? user.conversationId);
+  const wait = (latest: TextEvent) => (looksUnfinished(latest.text) ? cfg.TEXT_BATCH_UNFINISHED_MS : cfg.TEXT_BATCH_MS);
+  batch(ev.from, ev, wait, async (burst) => {
     // Re-read inside the queue: an earlier queued turn may have changed history.
     const fresh = (await findUserByPhone(ev.from)) ?? user;
-    const { photos, documents } = ev.mediaUrls.length
-      ? await ingestInbound(fresh.id, ev.mediaUrls)
-      : { photos: [], documents: [] };
-    await handleInbound(fresh, {
-      text: ev.text,
-      photos,
-      documents,
-      unreadableAttachments: ev.mediaUrls.length - photos.length - documents.length,
-      channel: ev.channel,
-      conversationId: ev.conversationId,
-    });
+    await handleInbound(fresh, await mergeBurst(fresh.id, burst));
   });
   return c.json({ ok: true });
 });
+
+type TextEvent = Extract<AgentPhoneEvent, { kind: "message" }>;
+
+// Words a sentence doesn't end on when more is coming ("book it under", "for this").
+const TRAILING = new Set(["under", "for", "at", "this", "here", "to", "the", "a", "an", "and", "with", "from", "called", "named", "is"]);
+
+/**
+ * A text that leads into another one, usually a link iMessage sends separately:
+ * it ends in ":", ",", "-" or "...", or on a word like "under" or "this".
+ */
+export function looksUnfinished(text: string): boolean {
+  const t = text.trim().toLowerCase();
+  if (!t) return false;
+  if (/(:|,|-|\.\.\.|…)$/.test(t)) return true;
+  return TRAILING.has(t.split(/\s+/).pop()!);
+}
+
+/** Several texts sent back to back, as one inbound message (in the order sent). */
+export async function mergeBurst(userId: string, burst: TextEvent[]): Promise<Inbound> {
+  const photos: string[] = [];
+  const documents: string[] = [];
+  let unreadable = 0;
+  for (const ev of burst) {
+    if (!ev.mediaUrls.length) continue;
+    const got = await ingestInbound(userId, ev.mediaUrls);
+    photos.push(...got.photos);
+    documents.push(...got.documents);
+    unreadable += ev.mediaUrls.length - got.photos.length - got.documents.length;
+  }
+  const last = burst[burst.length - 1]!;
+  return {
+    text: burst.map((ev) => ev.text).filter(Boolean).join("\n"),
+    photos,
+    documents,
+    unreadableAttachments: unreadable,
+    channel: last.channel,
+    conversationId: burst.findLast((ev) => ev.conversationId)?.conversationId,
+  };
+}
 
 // ---------------- phone calls ----------------
 

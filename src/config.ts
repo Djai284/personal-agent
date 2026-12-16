@@ -27,6 +27,11 @@ const EnvSchema = z.object({
   // Phone calls need fast turns, so they think less than texts by default.
   CLAUDE_VOICE_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("low"),
   CLAUDE_EFFORT: z.enum(["low", "medium", "high", "xhigh", "max"]).default("medium"),
+  // How long to wait after someone's latest text before answering, so a burst
+  // (e.g. a message and then its link) gets one reply. 0 answers each text alone.
+  TEXT_BATCH_MS: z.coerce.number().int().min(0).max(30_000).default(1_500),
+  // The wait when their latest text looks unfinished ("Book under Jai:").
+  TEXT_BATCH_UNFINISHED_MS: z.coerce.number().int().min(0).max(30_000).default(5_000),
 
   // Base for /media and setup links. Defaults to Railway's public domain.
   PUBLIC_BASE_URL: z.string().default(""),
